@@ -2,6 +2,7 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.RunHistoryScreen;
 using RunHistoryPlus.Patches;
 using RunHistoryPlus.UI;
@@ -37,6 +38,7 @@ public static class RunHistoryPlusEntry
         try
         {
             RunHistoryFilterBarRegistry.DisposeAll();
+            ModSettingsPanelHelper.DetachAll();
             _harmony?.UnpatchAll(HarmonyId);
             _harmony = null;
             Log.Info($"[{ModId}] Shut down cleanly.");
@@ -58,6 +60,11 @@ public static class RunHistoryPlusEntry
         {
             RunHistoryFilterBar bar = RunHistoryFilterBarRegistry.GetOrCreate(screen);
             bar.ReattachToLiveScreen();
+        }
+
+        foreach (NModdingScreen moddingScreen in FindNodes<NModdingScreen>(tree.Root))
+        {
+            ModSettingsPanelHelper.ReattachToLiveModdingScreen(moddingScreen);
         }
     }
 

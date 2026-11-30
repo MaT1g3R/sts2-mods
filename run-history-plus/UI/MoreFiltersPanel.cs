@@ -242,7 +242,28 @@ internal sealed class MoreFiltersPanel
             view.ClearHoverTips();
         }
 
-        _overlay.Visible = false;
+        if (GodotObject.IsInstanceValid(_overlay))
+        {
+            _overlay.Visible = false;
+        }
+    }
+
+    public void DiscardTransientUi()
+    {
+        Hide();
+        foreach (IAdvancedFilterView view in _advancedFilterViews)
+        {
+            view.DiscardUi();
+        }
+
+        if (GodotObject.IsInstanceValid(_activeItemsHost))
+        {
+            foreach (Node child in _activeItemsHost.GetChildren())
+            {
+                _activeItemsHost.RemoveChild(child);
+                child.QueueFree();
+            }
+        }
     }
 
     public void Toggle()

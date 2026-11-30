@@ -228,20 +228,53 @@ internal sealed class RelicFilterView : IAdvancedFilterView
             if (tile.IsHovered)
             {
                 tile.IsHovered = false;
-                NHoverTipSet.Remove(tile.Container);
-                UpdateTileVisual(tile);
+                if (GodotObject.IsInstanceValid(tile.Container))
+                {
+                    NHoverTipSet.Remove(tile.Container);
+                    UpdateTileVisual(tile);
+                }
             }
+        }
+    }
+
+    public void DiscardUi()
+    {
+        ClearHoverTips();
+        ClearRelicGrid();
+        _gridBuilt = false;
+        _builtVisibility = null;
+
+        if (GodotObject.IsInstanceValid(_searchInput))
+        {
+            _searchInput.Text = string.Empty;
+        }
+        if (GodotObject.IsInstanceValid(_clearSearchBtn))
+        {
+            _clearSearchBtn.Visible = false;
+        }
+        if (GodotObject.IsInstanceValid(_noSearchResultsLabel))
+        {
+            _noSearchResultsLabel.Visible = false;
         }
     }
 
     private void ClearRelicGrid()
     {
-        foreach (RaritySection section in _sections)
+        if (GodotObject.IsInstanceValid(_sectionsHost))
         {
-            _sectionsHost.RemoveChild(section.Header);
-            section.Header.QueueFree();
-            _sectionsHost.RemoveChild(section.Grid);
-            section.Grid.QueueFree();
+            foreach (RaritySection section in _sections)
+            {
+                if (GodotObject.IsInstanceValid(section.Header))
+                {
+                    _sectionsHost.RemoveChild(section.Header);
+                    section.Header.QueueFree();
+                }
+                if (GodotObject.IsInstanceValid(section.Grid))
+                {
+                    _sectionsHost.RemoveChild(section.Grid);
+                    section.Grid.QueueFree();
+                }
+            }
         }
 
         _sections.Clear();

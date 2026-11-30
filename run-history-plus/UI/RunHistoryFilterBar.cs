@@ -1,10 +1,11 @@
-using System.Collections.Concurrent;
 using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Helpers;
-using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -15,32 +16,37 @@ using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Platform;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Saves.Managers;
+using MegaCrit.Sts2.Core.Saves.Migrations;
 using RunHistoryPlus.Core;
+using RunHistoryPlus.Patches;
 
 namespace RunHistoryPlus.UI;
 
 /// <summary>
-/// Attaches native STS2 filter dropdowns, run selector dropdown, sort controls,
-/// "More Filters" button, and empty-filter state to NRunHistory.
+/// Attaches native STS2 filter dropdowns, virtualised run selector dropdown, sort controls,
+/// "More Filters" button, layout skeleton, and empty-filter state to NRunHistory.
 ///
-/// Performance design:
-/// - Opening Run History applies the default options (All / All / Any / Date Desc), which
-///   already matches vanilla ordering, so ZERO extra .run files are parsed on initial open.
-/// - Indexing all .run files only happens on demand (when a filter/sort is changed or the
-///   Run Selector dropdown is opened), runs in parallel on background threads directly from
-///   the profile's disk history directory, and caches results for the entire session.
+/// Performance & memory design:
+/// - Opening Run History returns immediately on the same frame with a layout skeleton while
+///   filename enumeration and run #0 load off-thread.
+/// - Default Date sort orders strictly from .run filename timestamps (zero extra .run reads).
+/// - Run Selector uses a fixed ~17-row virtualised pool and parses visible metadata on demand.
+/// - Date-sorted filters stream matches batch-by-batch live; non-Date sorts show scan progress
+///   and populate once complete.
+/// - Prev/Next flipping uses a configurable sliding chunk cache (default 16, max 3 chunks).
+/// - Closing Run History cancels all work and discards all caches, pooled rows, More Filters
+///   UI, and vanilla NRunHistory run data/nodes.
 /// </summary>
 internal sealed class RunHistoryFilterBar
 {
     private const string KreonBoldPath = "res://themes/kreon_bold_glyph_space_one.tres";
     private const string KreonRegularPath = "res://themes/kreon_regular_glyph_space_one.tres";
+    private const int VisibleMetadataMargin = 8;
 
     private static readonly Color CreamColor = new("FFF6E2");
     private static readonly Color GoldColor = new("EFC851");
     private static readonly Color MutedColor = new(0.82f, 0.87f, 0.85f, 0.85f);
-
-    // Persists across Run History opens for the entire game session so re-indexing is instant.
-    private static readonly ConcurrentDictionary<string, RunSummary> GlobalSummaryCache = new(StringComparer.Ordinal);
 
     private static readonly AccessTools.FieldRef<NRunHistory, List<string>> RunNamesRef =
         AccessTools.FieldRefAccess<NRunHistory, List<string>>("_runNames");
@@ -60,23 +66,81 @@ internal sealed class RunHistoryFilterBar
     private static readonly AccessTools.FieldRef<NRunHistory, NRunHistoryArrowButton> NextButtonRef =
         AccessTools.FieldRefAccess<NRunHistory, NRunHistoryArrowButton>("_nextButton");
 
-    private static readonly Func<NRunHistory, int, Task> RefreshAndSelectRunDelegate =
-        AccessTools.MethodDelegate<Func<NRunHistory, int, Task>>(
-            AccessTools.Method(typeof(NRunHistory), "RefreshAndSelectRun", new[] { typeof(int) }));
+    private static readonly AccessTools.FieldRef<NRunHistory, Control> OutOfDateVisualRef =
+        AccessTools.FieldRefAccess<NRunHistory, Control>("_outOfDateVisual");
 
-    private static readonly Action<NRunHistory, NButton?> LeftArrowReleasedDelegate =
-        AccessTools.MethodDelegate<Action<NRunHistory, NButton?>>(
-            AccessTools.Method(typeof(NRunHistory), "OnLeftButtonButtonReleased", new[] { typeof(NButton) }));
+    private static readonly AccessTools.FieldRef<NRunHistory, NRunHistoryPlayerIcon?> SelectedPlayerIconRef =
+        AccessTools.FieldRefAccess<NRunHistory, NRunHistoryPlayerIcon?>("_selectedPlayerIcon");
 
-    private static readonly Action<NRunHistory, NButton?> RightArrowReleasedDelegate =
-        AccessTools.MethodDelegate<Action<NRunHistory, NButton?>>(
-            AccessTools.Method(typeof(NRunHistory), "OnRightButtonButtonReleased", new[] { typeof(NButton) }));
+    private static readonly AccessTools.FieldRef<NRunHistory, Tween?> ScreenTweenRef =
+        AccessTools.FieldRefAccess<NRunHistory, Tween?>("_screenTween");
+
+    private static readonly AccessTools.FieldRef<NRunHistory, Control> PlayerIconContainerRef =
+        AccessTools.FieldRefAccess<NRunHistory, Control>("_playerIconContainer");
+
+    private static readonly AccessTools.FieldRef<NRunHistory, Control> PotionHolderRef =
+        AccessTools.FieldRefAccess<NRunHistory, Control>("_potionHolder");
+
+    private static readonly AccessTools.FieldRef<NRunHistory, Control> BadgeContainerRef =
+        AccessTools.FieldRefAccess<NRunHistory, Control>("_badgeContainer");
+
+    private static readonly AccessTools.FieldRef<NRunHistory, NMapPointHistory> MapPointHistoryRef =
+        AccessTools.FieldRefAccess<NRunHistory, NMapPointHistory>("_mapPointHistory");
+
+    private static readonly AccessTools.FieldRef<NRunHistory, NRelicHistory> RelicHistoryRef =
+        AccessTools.FieldRefAccess<NRunHistory, NRelicHistory>("_relicHistory");
+
+    private static readonly AccessTools.FieldRef<NRunHistory, NDeckHistory> DeckHistoryRef =
+        AccessTools.FieldRefAccess<NRunHistory, NDeckHistory>("_deckHistory");
+
+    private static readonly AccessTools.FieldRef<NMapPointHistory, Control> MapActContainerRef =
+        AccessTools.FieldRefAccess<NMapPointHistory, Control>("_actContainer");
+
+    private static readonly AccessTools.FieldRef<NMapPointHistory, List<NActHistoryEntry>> MapActHistoriesRef =
+        AccessTools.FieldRefAccess<NMapPointHistory, List<NActHistoryEntry>>("_actHistories");
+
+    private static readonly AccessTools.FieldRef<NRelicHistory, Control> RelicContainerRef =
+        AccessTools.FieldRefAccess<NRelicHistory, Control>("_relicsContainer");
+
+    private static readonly AccessTools.FieldRef<NDeckHistory, Control> DeckCardContainerRef =
+        AccessTools.FieldRefAccess<NDeckHistory, Control>("_cardContainer");
+
+    private static readonly AccessTools.FieldRef<NDeckHistory, List<CardModel>> DeckAllCardsRef =
+        AccessTools.FieldRefAccess<NDeckHistory, List<CardModel>>("_allCards");
+
+    private static readonly Action<NRunHistory, RunHistory> DisplayRunDelegate =
+        AccessTools.MethodDelegate<Action<NRunHistory, RunHistory>>(
+            AccessTools.Method(typeof(NRunHistory), "DisplayRun", new[] { typeof(RunHistory) }));
+
+    private static readonly FieldInfo? RunHistorySaveManagerField =
+        AccessTools.Field(typeof(SaveManager), "_runHistorySaveManager");
+
+    private static readonly FieldInfo? MigrationManagerField =
+        AccessTools.Field(typeof(RunHistorySaveManager), "_migrationManager");
+
+    private static readonly FieldInfo? MinimumSupportedVersionsField =
+        AccessTools.Field(typeof(MigrationManager), "_minimumSupportedVersions");
+
+    private sealed class RunHistoryLoadOutcome
+    {
+        public required string FileName { get; init; }
+        public RunHistory? History { get; init; }
+        public RunSummary? Summary { get; init; }
+        public bool NeedsMainThreadFallback { get; init; }
+        public bool Failed { get; init; }
+        public string? ErrorMessage { get; init; }
+    }
 
     private readonly NRunHistory _screen;
     private readonly RunFilterState _state = new();
-    private readonly List<RunSummary> _allRuns = new();
-    private readonly List<RunSummary> _filteredRuns = new();
+    private readonly List<RunFileEntry> _activeEntries = new();
+    private readonly Dictionary<string, RunFileEntry> _entriesByFileName = new(StringComparer.Ordinal);
     private readonly List<NativeDropdown> _dropdowns = new();
+    private readonly HashSet<string> _knownCharacterIds = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly AsyncRunQueryController _queryController;
+    private readonly RunChunkCache<RunHistoryLoadOutcome> _chunkCache;
+    private readonly FastRunHistoryRenderer _fastRenderer;
 
     private NativeDropdown? _outcomeDropdown;
     private NativeDropdown? _characterDropdown;
@@ -99,17 +163,45 @@ internal sealed class RunHistoryFilterBar
     private Control? _emptyStateOverlay;
     private MoreFiltersPanel? _moreFiltersPanel;
     private SeedCopyController? _seedCopyController;
+    private RunHistorySkeletonOverlay? _skeletonOverlay;
 
-    private int _loadGeneration;
-    private bool _indexReady;
-    private bool _isIndexing;
-    private bool _pendingApplyAfterIndex;
-    private bool _pendingRefreshRunSelectorAfterIndex;
+    // Session snapshots captured on the main thread when the screen opens
+    private string? _sessionHistoryDir;
+    private ulong _sessionLocalPlayerId;
+    private Dictionary<string, string> _sessionCharNames = new(StringComparer.OrdinalIgnoreCase);
+    private int _sessionLatestSchemaVersion = -1;
+    private int _sessionMinSupportedSchemaVersion = 8;
+    private Dictionary<int, IMigration> _sessionMigrationsByFromVersion = new();
+
+    private CancellationTokenSource? _openCts;
+    private long _openGeneration;
+    private ulong _openStartedFrame;
+    private long _selectionGeneration;
+    private long _queryGeneration;
+    private bool _isEnumerating;
+    private bool _isQueryScanning;
+    private bool _pendingQueryAfterEnum;
+    private bool _hasSessionState;
+    private bool _disposed;
+
+    public bool IsSkeletonVisible => _skeletonOverlay?.Visible == true;
 
     public RunHistoryFilterBar(NRunHistory screen)
     {
         _screen = screen;
+        _queryController = new AsyncRunQueryController(LoadRunSummaryOnBackgroundThread);
+        _chunkCache = new RunChunkCache<RunHistoryLoadOutcome>(
+            LoadFullRunOnBackgroundThreadAsync,
+            RunHistorySettingsStore.Instance.ChunkSize,
+            RunHistorySettings.MaxCachedChunks,
+            shouldCache: static outcome => !outcome.NeedsMainThreadFallback);
+        _fastRenderer = new FastRunHistoryRenderer(screen);
+
         BuildUi();
+
+        RunHistorySettingsStore.Instance.ChunkSizeChanged += OnChunkSizeSettingChanged;
+        _screen.SubmenuClosed += OnSubmenuClosed;
+        _screen.TreeExited += OnScreenTreeExited;
     }
 
     private void BuildUi()
@@ -130,11 +222,11 @@ internal sealed class RunHistoryFilterBar
             _contentMargin.AddThemeConstantOverride("margin_top", 78);
         }
 
-        // --- Top-left: Outcome, Character, Game Type dropdowns + match count ---
-        // Aligned to the same starting Y (60px, matching the native Date/Time line) as the right-side Sort group.
-        // Uses a plain Control with explicit positions (not VBoxContainer) so MoveChild on
-        // dropdown open brings the open menu above sibling dropdowns for mouse input without
-        // reordering them vertically.
+        // --- Layout Skeleton Overlay (sits behind filter controls, above ScreenContents area) ---
+        _skeletonOverlay = new RunHistorySkeletonOverlay(boldFont);
+        _screen.AddChild(_skeletonOverlay.Root);
+
+        // --- Top-left: Outcome, Character, Game Type dropdowns + player count + match count ---
         Control leftFilters = new Control
         {
             Name = "RunHistoryPlusLeftFilters",
@@ -210,7 +302,7 @@ internal sealed class RunHistoryFilterBar
         PlaceChild(_matchCountLabel, 0f, 260f, 220f, 28f);
         leftFilters.AddChild(_matchCountLabel);
 
-        // --- Top-center: Run Selector dropdown ---
+        // --- Top-center: Virtualised Run Selector dropdown ---
         _runSelectorHolder = new Control
         {
             Name = "RunHistoryPlusRunSelectorHolder",
@@ -228,10 +320,10 @@ internal sealed class RunHistoryFilterBar
         {
             PlaceChild(_runSelectorDropdown.Root, 0f, 0f, 440f, 42f);
             _runSelectorHolder.AddChild(_runSelectorDropdown.Root);
-            ConfigureLazyRunSelectorDropdown();
+            ConfigureVirtualRunSelectorDropdown();
         }
 
-        // --- Top-right: Sort & Sort Direction dropdowns (aligned with the native Date/Time line) ---
+        // --- Top-right: Sort & Sort Direction dropdowns ---
         const float rightSortWidth = 154f;
         Control rightSort = new Control
         {
@@ -269,7 +361,7 @@ internal sealed class RunHistoryFilterBar
             rightSort.AddChild(_sortDirectionDropdown.Root);
         }
 
-        // --- Left-side "More Filters" button (placed above BackButton) ---
+        // --- Left-side "More Filters" button ---
         _moreFiltersPanel = new MoreFiltersPanel(_state, OnMoreFiltersChanged);
 
         _moreFiltersButton = MoreFiltersPanel.CreateStyledButton(
@@ -278,10 +370,6 @@ internal sealed class RunHistoryFilterBar
             () =>
             {
                 CloseAllDropdowns();
-                if (!_indexReady)
-                {
-                    StartBackgroundIndexing();
-                }
                 UpdateMoreFiltersMatchSummary();
                 _moreFiltersPanel.Toggle();
             },
@@ -381,6 +469,11 @@ internal sealed class RunHistoryFilterBar
 
         if (keyEvent.Keycode == Key.Escape)
         {
+            if (keyEvent.Echo)
+            {
+                return false;
+            }
+
             if (_moreFiltersPanel is { Visible: true })
             {
                 _moreFiltersPanel.Hide();
@@ -398,7 +491,7 @@ internal sealed class RunHistoryFilterBar
             return false;
         }
 
-        if (keyEvent.Echo || keyEvent.CtrlPressed || keyEvent.AltPressed || keyEvent.MetaPressed)
+        if (keyEvent.CtrlPressed || keyEvent.AltPressed || keyEvent.MetaPressed)
         {
             return false;
         }
@@ -418,7 +511,7 @@ internal sealed class RunHistoryFilterBar
             NRunHistoryArrowButton? prev = PrevButtonRef(_screen);
             if (prev != null && prev.IsEnabled && IndexRef(_screen) < RunNamesRef(_screen).Count - 1)
             {
-                LeftArrowReleasedDelegate(_screen, prev);
+                StepRun(1);
                 _screen.GetViewport()?.SetInputAsHandled();
                 return true;
             }
@@ -428,7 +521,7 @@ internal sealed class RunHistoryFilterBar
             NRunHistoryArrowButton? next = NextButtonRef(_screen);
             if (next != null && next.IsEnabled && IndexRef(_screen) > 0)
             {
-                RightArrowReleasedDelegate(_screen, next);
+                StepRun(-1);
                 _screen.GetViewport()?.SetInputAsHandled();
                 return true;
             }
@@ -437,15 +530,1039 @@ internal sealed class RunHistoryFilterBar
         return false;
     }
 
+    public void StepRun(int delta)
+    {
+        if (_disposed || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        List<string> runNames = RunNamesRef(_screen);
+        int targetIndex = IndexRef(_screen) + delta;
+        if (targetIndex < 0 || targetIndex >= runNames.Count)
+        {
+            return;
+        }
+
+        TaskHelper.RunSafely(SelectRunAsync(targetIndex));
+    }
+
+    public void RenderRunFast(RunHistory history)
+    {
+        if (_disposed || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        _fastRenderer.DisplayRun(history);
+    }
+
+    public void SelectPlayerFast(NRunHistoryPlayerIcon playerIcon)
+    {
+        if (_disposed || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        _fastRenderer.SelectPlayer(playerIcon);
+    }
+
+    /// <summary>
+    /// Enters Run History immediately on the click frame with zero synchronous disk I/O.
+    /// Enumerates *.run filenames off-thread, sorts by filename timestamp, and loads run #0
+    /// via the chunked preloader while showing the layout skeleton.
+    /// </summary>
+    public void OnSubmenuOpenedAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        DiscardAllInMemoryState();
+
+        _hasSessionState = true;
+        long openGen = ++_openGeneration;
+        _openStartedFrame = Engine.GetProcessFrames();
+        _openCts = new CancellationTokenSource();
+        CancellationToken openToken = _openCts.Token;
+
+        _isEnumerating = true;
+        _isQueryScanning = false;
+        _pendingQueryAfterEnum = false;
+
+        _state.ResetAll();
+        _outcomeDropdown?.SetSelectedText(RunFilterEngine.GetOutcomeLabel(_state.Outcome));
+        _gameTypeDropdown?.SetSelectedText(RunFilterEngine.GetGameTypeLabel(_state.GameType));
+        _sortFieldDropdown?.SetSelectedText(RunFilterEngine.GetSortFieldLabel(_state.SortBy));
+        _sortDirectionDropdown?.SetSelectedText(RunFilterEngine.GetSortDirectionLabel(_state.SortDirection));
+        UpdatePlayerCountUi();
+        PopulateCharacterDropdown(Array.Empty<RunSummary>());
+        UpdateMoreFiltersButtonLabel();
+        _moreFiltersPanel?.RefreshState();
+
+        HideEmptyState();
+        SetOutOfDateVisualVisible(false);
+        UpdateArrowButtons(0, 0);
+        SetScreenContentsVisible(false);
+        _skeletonOverlay?.Show(progressText: null);
+
+        _runSelectorDropdown?.SetVirtualCount(0, resetScroll: true);
+        _runSelectorDropdown?.SetSelectedText("");
+        if (_matchCountLabel != null)
+        {
+            _matchCountLabel.Text = "";
+        }
+        UpdateMoreFiltersMatchSummary();
+
+        // Snapshot main-thread-only services before moving to thread pool
+        _sessionHistoryDir = TryResolveExistingHistoryDir();
+        _sessionLocalPlayerId = TryGetLocalPlayerId();
+        _sessionCharNames = SnapshotCharacterDisplayNames();
+        SnapshotRunHistoryMigrations(
+            out _sessionLatestSchemaVersion,
+            out _sessionMinSupportedSchemaVersion,
+            out _sessionMigrationsByFromVersion);
+
+        string? historyDir = _sessionHistoryDir;
+        if (!string.IsNullOrEmpty(historyDir))
+        {
+            _ = Task.Run(async () =>
+            {
+                var entries = new List<RunFileEntry>();
+                try
+                {
+                    foreach (string fullPath in Directory.EnumerateFiles(historyDir, "*.run"))
+                    {
+                        if (openToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        string fileName = Path.GetFileName(fullPath);
+                        RunFileEntry entry = RunHistoryFileIndex.ParseEntry(fileName);
+                        if (!entry.HasParsedTimestamp)
+                        {
+                            long fallbackTs = new DateTimeOffset(File.GetLastWriteTimeUtc(fullPath)).ToUnixTimeSeconds();
+                            entry = RunHistoryFileIndex.ParseEntry(fileName, fallbackTs);
+                        }
+                        entries.Add(entry);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"[RunHistoryPlus] Failed enumerating history dir '{historyDir}': {ex.Message}");
+                }
+
+                if (openToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                List<RunFileEntry> sortedDesc = RunHistoryFileIndex.SortByDate(entries, SortDirection.Descending);
+
+                // Collapse enumeration + run #0 load into a single background hop
+                RunHistoryLoadOutcome? initialRun0Outcome = null;
+                if (sortedDesc.Count > 0)
+                {
+                    try
+                    {
+                        initialRun0Outcome = await LoadFullRunOnBackgroundThreadAsync(
+                            sortedDesc[0].FileName,
+                            openToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        initialRun0Outcome = new RunHistoryLoadOutcome
+                        {
+                            FileName = sortedDesc[0].FileName,
+                            Failed = true,
+                            ErrorMessage = ex.Message
+                        };
+                    }
+                }
+
+                if (openToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                Callable.From(() => OnEnumerationCompleted(openGen, sortedDesc, initialRun0Outcome)).CallDeferred();
+            }, openToken);
+        }
+        else
+        {
+            // Fallback to SaveManager on main thread if directory could not be resolved directly
+            List<string> names = SaveManager.Instance.GetAllRunHistoryNames();
+            var entries = new List<RunFileEntry>(names.Count);
+            for (int i = 0; i < names.Count; i++)
+            {
+                entries.Add(RunHistoryFileIndex.ParseEntry(names[i]));
+            }
+            List<RunFileEntry> sortedDesc = RunHistoryFileIndex.SortByDate(entries, SortDirection.Descending);
+            Callable.From(() => OnEnumerationCompleted(openGen, sortedDesc, initialRun0Outcome: null)).CallDeferred();
+        }
+    }
+
+    private void OnEnumerationCompleted(
+        long openGen,
+        List<RunFileEntry> sortedDesc,
+        RunHistoryLoadOutcome? initialRun0Outcome)
+    {
+        if (_disposed || openGen != _openGeneration || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        // If background enumeration + run #0 load finished before the click frame rendered the
+        // Run History screen and skeleton, wait until the first skeleton frame is actually drawn
+        // so cold DisplayRun node instantiation never freezes the Compendium button click.
+        if (Engine.GetProcessFrames() < _openStartedFrame + 2)
+        {
+            TaskHelper.RunSafely(FinishOpenAfterSkeletonFrameAsync(openGen, sortedDesc, initialRun0Outcome));
+            return;
+        }
+
+        CompleteOpenWithEnumeratedRuns(openGen, sortedDesc, initialRun0Outcome);
+    }
+
+    private async Task FinishOpenAfterSkeletonFrameAsync(
+        long openGen,
+        List<RunFileEntry> sortedDesc,
+        RunHistoryLoadOutcome? initialRun0Outcome)
+    {
+        while (!_disposed &&
+               openGen == _openGeneration &&
+               GodotObject.IsInstanceValid(_screen) &&
+               Engine.GetProcessFrames() < _openStartedFrame + 2)
+        {
+            await _screen.AwaitProcessFrame();
+        }
+
+        if (_disposed || openGen != _openGeneration || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        CompleteOpenWithEnumeratedRuns(openGen, sortedDesc, initialRun0Outcome);
+    }
+
+    private void CompleteOpenWithEnumeratedRuns(
+        long openGen,
+        List<RunFileEntry> sortedDesc,
+        RunHistoryLoadOutcome? initialRun0Outcome)
+    {
+        if (_disposed || openGen != _openGeneration || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        _isEnumerating = false;
+        _queryController.SetAllFiles(sortedDesc);
+
+        _entriesByFileName.Clear();
+        for (int i = 0; i < sortedDesc.Count; i++)
+        {
+            _entriesByFileName[sortedDesc[i].FileName] = sortedDesc[i];
+        }
+
+        if (_pendingQueryAfterEnum || !_state.IsDefault)
+        {
+            if (initialRun0Outcome?.Summary != null)
+            {
+                _queryController.RecordSummary(initialRun0Outcome.Summary);
+            }
+            _pendingQueryAfterEnum = false;
+            RequestFilterOrSortUpdate();
+            return;
+        }
+
+        SetActiveEntries(sortedDesc, preserveMatchingChunkCache: false, resetScroll: true);
+        UpdateMatchCountDisplay();
+
+        if (_activeEntries.Count == 0)
+        {
+            _skeletonOverlay?.Hide();
+            ShowEmptyState();
+            _runSelectorDropdown?.SetSelectedText("No runs found");
+            return;
+        }
+
+        if (initialRun0Outcome != null &&
+            string.Equals(initialRun0Outcome.FileName, _activeEntries[0].FileName, StringComparison.Ordinal))
+        {
+            RunHistoryLoadOutcome finalOutcome = initialRun0Outcome.NeedsMainThreadFallback
+                ? LoadRunOutcomeViaSaveManagerOnMainThread(initialRun0Outcome.FileName)
+                : initialRun0Outcome;
+            _chunkCache.StoreLoaded(finalOutcome.FileName, finalOutcome);
+        }
+
+        TaskHelper.RunSafely(SelectRunAsync(0));
+    }
+
+    public Task SelectRunAsync(int index)
+    {
+        if (_disposed || !GodotObject.IsInstanceValid(_screen))
+        {
+            return Task.CompletedTask;
+        }
+
+        List<string> runNames = RunNamesRef(_screen);
+        if (runNames.Count == 0)
+        {
+            if (_isEnumerating || _isQueryScanning)
+            {
+                return Task.CompletedTask;
+            }
+
+            _skeletonOverlay?.Hide();
+            ShowEmptyState();
+            return Task.CompletedTask;
+        }
+
+        if (index < 0 || index >= runNames.Count)
+        {
+            Log.Error($"[RunHistoryPlus] Invalid run index {index}, valid range is 0-{runNames.Count - 1}");
+            return Task.CompletedTask;
+        }
+
+        long openGen = _openGeneration;
+        long selGen = ++_selectionGeneration;
+        CancellationToken openToken = _openCts?.Token ?? CancellationToken.None;
+        string fileName = runNames[index];
+
+        IndexRef(_screen) = index;
+        UpdateArrowButtons(index, runNames.Count);
+        SetOutOfDateVisualVisible(false);
+        SyncSelectedRunLabel(index);
+
+        if (_chunkCache.TryGet(fileName, out RunHistoryLoadOutcome? cached) && cached != null && !cached.NeedsMainThreadFallback)
+        {
+            ApplyLoadedRunOutcome(index, cached);
+            _chunkCache.PrefetchAround(index);
+            return Task.CompletedTask;
+        }
+
+        // Cache miss -> keep layout skeleton visible while urgent background load runs
+        SetScreenContentsVisible(false);
+        if (!_isQueryScanning)
+        {
+            _skeletonOverlay?.Show(progressText: null);
+        }
+
+        return LoadUrgentAndApplyAsync(index, fileName, openGen, selGen, openToken);
+    }
+
+    private async Task LoadUrgentAndApplyAsync(
+        int index,
+        string fileName,
+        long openGen,
+        long selGen,
+        CancellationToken openToken)
+    {
+        RunHistoryLoadOutcome? outcome = null;
+        try
+        {
+            outcome = await _chunkCache.GetOrLoadUrgentAsync(index, openToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            outcome = new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                Failed = true,
+                ErrorMessage = ex.Message
+            };
+        }
+
+        Callable.From(() =>
+        {
+            if (_disposed || openGen != _openGeneration || selGen != _selectionGeneration ||
+                !GodotObject.IsInstanceValid(_screen))
+            {
+                return;
+            }
+
+            RunHistoryLoadOutcome finalOutcome = outcome;
+            if (finalOutcome.NeedsMainThreadFallback)
+            {
+                finalOutcome = LoadRunOutcomeViaSaveManagerOnMainThread(fileName);
+                _chunkCache.StoreLoaded(fileName, finalOutcome);
+            }
+
+            ApplyLoadedRunOutcome(index, finalOutcome);
+            _chunkCache.PrefetchAround(index);
+        }).CallDeferred();
+    }
+
+    private void ApplyLoadedRunOutcome(int index, RunHistoryLoadOutcome outcome)
+    {
+        _skeletonOverlay?.Hide();
+
+        if (outcome.Summary != null)
+        {
+            _queryController.RecordSummary(outcome.Summary);
+            _runSelectorDropdown?.RefreshVisibleVirtualItems();
+        }
+
+        if (outcome.Failed || outcome.History == null)
+        {
+            Log.Error($"[RunHistoryPlus] Could not load run {outcome.FileName} at index {index}: {outcome.ErrorMessage}");
+            SetScreenContentsVisible(false);
+            SetOutOfDateVisualVisible(true);
+            SyncSelectedRunLabel(index);
+            return;
+        }
+
+        if (outcome.Summary == null)
+        {
+            RunSummary summary = BuildSummaryFromLoadedHistory(outcome.FileName, outcome.History);
+            _queryController.RecordSummary(summary);
+            _runSelectorDropdown?.RefreshVisibleVirtualItems();
+        }
+
+        SetOutOfDateVisualVisible(false);
+        HideEmptyState();
+        SetScreenContentsVisible(true);
+
+        NScrollableContainer? contents = ScreenContentsRef(_screen);
+        if (contents != null && GodotObject.IsInstanceValid(contents))
+        {
+            ScreenTweenRef(_screen)?.Kill();
+            ScreenTweenRef(_screen) = null;
+            contents.Position = Vector2.Zero;
+            contents.Modulate = Colors.White;
+        }
+
+        DisplayRunDelegate(_screen, outcome.History);
+        RecenterContent();
+        TaskHelper.RunSafely(RecenterContentAfterResizeAsync(_openGeneration, _selectionGeneration));
+
+        // Keep arrows and selector header synced with the displayed run.
+        UpdateArrowButtons(index, RunNamesRef(_screen).Count);
+        SyncSelectedRunLabel(index);
+    }
+
+    private async Task RecenterContentAfterResizeAsync(long openGen, long selGen)
+    {
+        if (_disposed || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        await _screen.AwaitProcessFrame();
+
+        Callable.From(() =>
+        {
+            if (_disposed || openGen != _openGeneration || selGen != _selectionGeneration ||
+                !GodotObject.IsInstanceValid(_screen))
+            {
+                return;
+            }
+
+            RecenterContent();
+        }).CallDeferred();
+    }
+
+    private void RecenterContent()
+    {
+        if (_contentMargin == null || !GodotObject.IsInstanceValid(_contentMargin))
+        {
+            return;
+        }
+
+        float targetWidth = Math.Max(1920f, _contentMargin.GetCombinedMinimumSize().X);
+        _contentMargin.AnchorLeft = 0.5f;
+        _contentMargin.AnchorRight = 0.5f;
+        _contentMargin.OffsetLeft = -targetWidth * 0.5f;
+        _contentMargin.OffsetRight = targetWidth * 0.5f;
+    }
+
+    private void RequestFilterOrSortUpdate()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_isEnumerating)
+        {
+            _pendingQueryAfterEnum = true;
+            return;
+        }
+
+        long openGen = _openGeneration;
+        long queryGen = ++_queryGeneration;
+        _selectionGeneration++;
+
+        // Mode 1: Date sort with no active filters -> instant filename ordering, zero file reads.
+        if (!_state.HasActiveFilters && _state.SortBy == SortField.Date)
+        {
+            _isQueryScanning = false;
+            _ = _queryController.RunQueryAsync(
+                _state,
+                batch =>
+                {
+                    if (_disposed || openGen != _openGeneration || queryGen != _queryGeneration)
+                    {
+                        return;
+                    }
+
+                    SetActiveEntries(batch.NewMatches, preserveMatchingChunkCache: true, resetScroll: true);
+                    UpdateMatchCountDisplay();
+
+                    if (_activeEntries.Count == 0)
+                    {
+                        _skeletonOverlay?.Hide();
+                        ShowEmptyState();
+                        _runSelectorDropdown?.SetSelectedText("No matching runs");
+                    }
+                    else
+                    {
+                        HideEmptyState();
+                        TaskHelper.RunSafely(SelectRunAsync(0));
+                    }
+                },
+                static (_, _) => { },
+                static _ => { });
+            return;
+        }
+
+        // Mode 2: Date sort + active filters -> stream matches batch-by-batch in final Date order.
+        if (_state.SortBy == SortField.Date)
+        {
+            _isQueryScanning = true;
+            _activeEntries.Clear();
+            RunNamesRef(_screen).Clear();
+            _chunkCache.SetFileList(Array.Empty<string>(), preserveMatchingCache: false);
+            _runSelectorDropdown?.SetVirtualCount(0, resetScroll: true);
+            _runSelectorDropdown?.SetSelectedText("Searching...");
+
+            HideEmptyState();
+            SetOutOfDateVisualVisible(false);
+            UpdateArrowButtons(0, 0);
+            SetScreenContentsVisible(false);
+            _skeletonOverlay?.Show(progressText: null);
+            UpdateMatchCountDisplay(scanned: 0, total: _queryController.TotalFileCount);
+
+            _ = _queryController.RunQueryAsync(
+                _state,
+                batch =>
+                {
+                    Callable.From(() => OnStreamingFilterBatch(openGen, queryGen, batch)).CallDeferred();
+                },
+                static (_, _) => { },
+                static _ => { });
+            return;
+        }
+
+        // Mode 3: Non-Date sort -> show scan progress on skeleton, populate sorted list once complete.
+        _isQueryScanning = true;
+        _activeEntries.Clear();
+        RunNamesRef(_screen).Clear();
+        _chunkCache.SetFileList(Array.Empty<string>(), preserveMatchingCache: false);
+        _runSelectorDropdown?.SetVirtualCount(0, resetScroll: true);
+        _runSelectorDropdown?.SetSelectedText("Sorting...");
+
+        HideEmptyState();
+        SetOutOfDateVisualVisible(false);
+        UpdateArrowButtons(0, 0);
+        SetScreenContentsVisible(false);
+
+        string sortLabel = RunFilterEngine.GetSortFieldLabel(_state.SortBy);
+        int totalFiles = _queryController.TotalFileCount;
+        _skeletonOverlay?.Show($"Sorting by {sortLabel}... 0 / {totalFiles}");
+        UpdateMatchCountDisplay(scanned: 0, total: totalFiles);
+
+        _ = _queryController.RunQueryAsync(
+            _state,
+            static _ => { },
+            (scanned, total) =>
+            {
+                Callable.From(() =>
+                {
+                    if (_disposed || openGen != _openGeneration || queryGen != _queryGeneration ||
+                        !GodotObject.IsInstanceValid(_screen))
+                    {
+                        return;
+                    }
+
+                    _skeletonOverlay?.UpdateProgress($"Sorting by {sortLabel}... {scanned} / {total}");
+                    UpdateMatchCountDisplay(scanned, total);
+                }).CallDeferred();
+            },
+            sortedEntries =>
+            {
+                Callable.From(() => OnNonDateSortCompleted(openGen, queryGen, sortedEntries)).CallDeferred();
+            });
+    }
+
+    private void OnStreamingFilterBatch(long openGen, long queryGen, QueryBatchUpdate batch)
+    {
+        if (_disposed || openGen != _openGeneration || queryGen != _queryGeneration ||
+            !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        bool wasEmpty = _activeEntries.Count == 0;
+
+        if (batch.IsReset)
+        {
+            _activeEntries.Clear();
+            RunNamesRef(_screen).Clear();
+            _chunkCache.SetFileList(Array.Empty<string>(), preserveMatchingCache: false);
+        }
+
+        if (batch.NewMatches.Count > 0)
+        {
+            var newNames = new List<string>(batch.NewMatches.Count);
+            List<string> runNames = RunNamesRef(_screen);
+
+            for (int i = 0; i < batch.NewMatches.Count; i++)
+            {
+                RunFileEntry entry = batch.NewMatches[i];
+                _activeEntries.Add(entry);
+                runNames.Add(entry.FileName);
+                newNames.Add(entry.FileName);
+            }
+
+            _chunkCache.AppendFiles(newNames);
+            _runSelectorDropdown?.SetVirtualCount(_activeEntries.Count, resetScroll: wasEmpty);
+        }
+
+        if (batch.IsComplete)
+        {
+            _isQueryScanning = false;
+            PopulateCharacterDropdown(_queryController.GetLoadedSummariesSnapshot());
+        }
+
+        UpdateMatchCountDisplay(batch.ScannedCount, batch.TotalCount);
+
+        if (wasEmpty && _activeEntries.Count > 0)
+        {
+            HideEmptyState();
+            TaskHelper.RunSafely(SelectRunAsync(0));
+        }
+        else if (_activeEntries.Count > 0)
+        {
+            UpdateArrowButtons(IndexRef(_screen), _activeEntries.Count);
+        }
+        else if (batch.IsComplete)
+        {
+            _skeletonOverlay?.Hide();
+            ShowEmptyState();
+            _runSelectorDropdown?.SetSelectedText("No matching runs");
+        }
+    }
+
+    private void OnNonDateSortCompleted(long openGen, long queryGen, IReadOnlyList<RunFileEntry> sortedEntries)
+    {
+        if (_disposed || openGen != _openGeneration || queryGen != _queryGeneration ||
+            !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        _isQueryScanning = false;
+        PopulateCharacterDropdown(_queryController.GetLoadedSummariesSnapshot());
+
+        SetActiveEntries(sortedEntries, preserveMatchingChunkCache: false, resetScroll: true);
+        UpdateMatchCountDisplay();
+
+        if (_activeEntries.Count == 0)
+        {
+            _skeletonOverlay?.Hide();
+            ShowEmptyState();
+            _runSelectorDropdown?.SetSelectedText("No matching runs");
+            return;
+        }
+
+        HideEmptyState();
+        TaskHelper.RunSafely(SelectRunAsync(0));
+    }
+
+    private void SetActiveEntries(
+        IReadOnlyList<RunFileEntry> entries,
+        bool preserveMatchingChunkCache,
+        bool resetScroll)
+    {
+        _activeEntries.Clear();
+        List<string> runNames = RunNamesRef(_screen);
+        runNames.Clear();
+
+        for (int i = 0; i < entries.Count; i++)
+        {
+            RunFileEntry entry = entries[i];
+            _activeEntries.Add(entry);
+            runNames.Add(entry.FileName);
+        }
+
+        _chunkCache.SetFileList(runNames, preserveMatchingChunkCache);
+        _runSelectorDropdown?.SetVirtualCount(_activeEntries.Count, resetScroll);
+    }
+
+    private void ConfigureVirtualRunSelectorDropdown()
+    {
+        _runSelectorDropdown?.EnableVirtualMode(
+            FormatVirtualRunRowLabel,
+            selectedIndex =>
+            {
+                if (selectedIndex >= 0 && selectedIndex < _activeEntries.Count)
+                {
+                    TaskHelper.RunSafely(SelectRunAsync(selectedIndex));
+                }
+            },
+            OnVirtualVisibleRangeChanged);
+    }
+
+    private string FormatVirtualRunRowLabel(int index)
+    {
+        if (index < 0 || index >= _activeEntries.Count)
+        {
+            return string.Empty;
+        }
+
+        RunFileEntry entry = _activeEntries[index];
+        if (_queryController.TryGetSummary(entry.FileName, out RunSummary? summary) && summary != null)
+        {
+            return RunFilterEngine.FormatRunLabelBbcode(summary);
+        }
+
+        return RunHistoryFileIndex.FormatTimestampLabel(entry);
+    }
+
+    private void OnVirtualVisibleRangeChanged(int firstVisible, int lastVisible)
+    {
+        if (_disposed || _activeEntries.Count == 0 || firstVisible > lastVisible)
+        {
+            return;
+        }
+
+        // Resize immediately for already-cached visible rows (e.g. chunk 0 on dropdown open)
+        ResizeRunSelectorToVisibleItems();
+
+        int start = Math.Max(0, firstVisible - VisibleMetadataMargin);
+        int end = Math.Min(_activeEntries.Count - 1, lastVisible + VisibleMetadataMargin);
+        var windowFiles = new List<string>(end - start + 1);
+        for (int i = start; i <= end; i++)
+        {
+            windowFiles.Add(_activeEntries[i].FileName);
+        }
+
+        long openGen = _openGeneration;
+        _ = _queryController.RequestVisibleSummariesAsync(windowFiles, () =>
+        {
+            Callable.From(() =>
+            {
+                if (_disposed || openGen != _openGeneration || !GodotObject.IsInstanceValid(_screen))
+                {
+                    return;
+                }
+
+                _runSelectorDropdown?.RefreshVisibleVirtualItems();
+                ResizeRunSelectorToVisibleItems();
+            }).CallDeferred();
+        });
+    }
+
+    private void ResizeRunSelectorToVisibleItems()
+    {
+        if (_runSelectorDropdown == null || _runSelectorHolder == null)
+        {
+            return;
+        }
+
+        float requiredWidth = 0f;
+
+        int currentIndex = IndexRef(_screen);
+        if (currentIndex >= 0 && currentIndex < _activeEntries.Count)
+        {
+            string headerPlain = FormatPlainRunLabel(_activeEntries[currentIndex]);
+            requiredWidth = Math.Max(requiredWidth, MeasureTextWidth(headerPlain, 20) + 56f);
+        }
+
+        IReadOnlyList<int> visibleIndices = _runSelectorDropdown.GetVisibleVirtualIndices();
+        for (int i = 0; i < visibleIndices.Count; i++)
+        {
+            int idx = visibleIndices[i];
+            if (idx >= 0 && idx < _activeEntries.Count)
+            {
+                string rowPlain = FormatPlainRunLabel(_activeEntries[idx]);
+                requiredWidth = Math.Max(requiredWidth, MeasureTextWidth(rowPlain, 18) + 54f);
+            }
+        }
+
+        if (requiredWidth <= 1f)
+        {
+            return;
+        }
+
+        // Avoid jittery shrinking while the user is actively scrolling an open dropdown
+        float currentWidth = _runSelectorHolder.OffsetRight - _runSelectorHolder.OffsetLeft;
+        if (_runSelectorDropdown.IsOpen)
+        {
+            requiredWidth = Math.Max(requiredWidth, currentWidth);
+        }
+
+        float targetWidth = Mathf.Clamp(Mathf.Ceil(requiredWidth), 300f, 740f);
+        ApplyRunSelectorWidth(targetWidth);
+    }
+
+    private void ResizeRunSelectorToFitText(string plainText)
+    {
+        if (_runSelectorDropdown == null || _runSelectorHolder == null)
+        {
+            return;
+        }
+
+        float textWidth = MeasureTextWidth(plainText, 20);
+        float targetWidth = Mathf.Clamp(Mathf.Ceil(textWidth + 56f), 300f, 740f);
+        ApplyRunSelectorWidth(targetWidth);
+    }
+
+    private string FormatPlainRunLabel(RunFileEntry entry)
+    {
+        if (_queryController.TryGetSummary(entry.FileName, out RunSummary? summary) && summary != null)
+        {
+            return RunFilterEngine.FormatRunLabel(summary);
+        }
+
+        return RunHistoryFileIndex.FormatTimestampLabel(entry);
+    }
+
+    private void ApplyRunSelectorWidth(float width)
+    {
+        if (_runSelectorDropdown == null || _runSelectorHolder == null)
+        {
+            return;
+        }
+
+        _runSelectorHolder.OffsetLeft = -width * 0.5f;
+        _runSelectorHolder.OffsetRight = width * 0.5f;
+        PlaceChild(_runSelectorDropdown.Root, 0f, 0f, width, 42f);
+        _runSelectorDropdown.SetWidth(width);
+    }
+
+    private float MeasureTextWidth(string text, int fontSize)
+    {
+        if (_boldFont != null)
+        {
+            return _boldFont.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
+        }
+
+        return text.Length * (fontSize * 0.56f);
+    }
+
+    public void SyncSelectedRunLabel(int index)
+    {
+        _seedCopyController?.OnRunChanged();
+
+        if (_runSelectorDropdown == null)
+        {
+            return;
+        }
+
+        if (_activeEntries.Count == 0 || index < 0 || index >= _activeEntries.Count)
+        {
+            if (!_isEnumerating && !_isQueryScanning)
+            {
+                _runSelectorDropdown.SetSelectedText("No matching runs");
+            }
+            return;
+        }
+
+        RunFileEntry entry = _activeEntries[index];
+        if (_queryController.TryGetSummary(entry.FileName, out RunSummary? summary) && summary != null)
+        {
+            ResizeRunSelectorToFitText(RunFilterEngine.FormatRunLabel(summary));
+            _runSelectorDropdown.SetSelectedText(RunFilterEngine.FormatRunLabelBbcode(summary));
+        }
+        else
+        {
+            string tsLabel = RunHistoryFileIndex.FormatTimestampLabel(entry);
+            ResizeRunSelectorToFitText(tsLabel);
+            _runSelectorDropdown.SetSelectedText(tsLabel);
+        }
+    }
+
+    private void OnChunkSizeSettingChanged(int newChunkSize)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        int currentIdx = GodotObject.IsInstanceValid(_screen) ? IndexRef(_screen) : -1;
+        _chunkCache.UpdateChunkSize(newChunkSize, currentIdx);
+    }
+
+    public void OnSubmenuShown()
+    {
+        if (_disposed || !GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        if (!_hasSessionState)
+        {
+            OnSubmenuOpenedAsync();
+        }
+    }
+
     public void OnSubmenuHidden()
     {
-        _loadGeneration++;
-        _isIndexing = false;
-        _pendingApplyAfterIndex = false;
-        _pendingRefreshRunSelectorAfterIndex = false;
         CloseAllDropdowns();
         _moreFiltersPanel?.Hide();
         _seedCopyController?.OnSubmenuHidden();
+    }
+
+    private void OnSubmenuClosed()
+    {
+        DiscardAllInMemoryState();
+    }
+
+    private void OnScreenTreeExited()
+    {
+        DiscardAllInMemoryState();
+    }
+
+    /// <summary>
+    /// Cancels every background task and discards all cached summaries, deserialized run chunks,
+    /// dropdown rows, More Filters UI trees, and vanilla NRunHistory run data/nodes.
+    /// </summary>
+    public void DiscardAllInMemoryState()
+    {
+        if (!_hasSessionState && _activeEntries.Count == 0)
+        {
+            return;
+        }
+
+        _hasSessionState = false;
+        _openGeneration++;
+        _selectionGeneration++;
+        _queryGeneration++;
+        _isEnumerating = false;
+        _isQueryScanning = false;
+        _pendingQueryAfterEnum = false;
+
+        if (_openCts != null)
+        {
+            try
+            {
+                _openCts.Cancel();
+            }
+            catch
+            {
+                // Ignore
+            }
+            // Do not dispose while background tasks still hold openToken; plain CTS has no wait handle.
+            _openCts = null;
+        }
+
+        _queryController.Clear();
+        _chunkCache.Clear();
+        _activeEntries.Clear();
+        _entriesByFileName.Clear();
+        // Replace with fresh dictionaries rather than mutating in place while background workers may still read them.
+        _sessionCharNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        _sessionMigrationsByFromVersion = new Dictionary<int, IMigration>();
+
+        CloseAllDropdowns();
+        _runSelectorDropdown?.ClearItems();
+        _moreFiltersPanel?.DiscardTransientUi();
+        _skeletonOverlay?.Hide();
+        _seedCopyController?.OnSubmenuHidden();
+
+        ClearVanillaScreenState();
+    }
+
+    private void ClearVanillaScreenState()
+    {
+        if (!GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        try
+        {
+            Tween? screenTween = ScreenTweenRef(_screen);
+            screenTween?.Kill();
+            ScreenTweenRef(_screen) = null;
+
+            NScrollableContainer? contents = ScreenContentsRef(_screen);
+            if (contents != null && GodotObject.IsInstanceValid(contents))
+            {
+                contents.Position = Vector2.Zero;
+            }
+
+            RunNamesRef(_screen).Clear();
+            HistoryRef(_screen) = null!;
+
+            _fastRenderer.ClearAll();
+            ClearDisplayedRunUiChildren();
+            RecenterContent();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"[RunHistoryPlus] Error clearing vanilla NRunHistory state on close: {ex.Message}");
+        }
+    }
+
+    private void ClearDisplayedRunUiChildren()
+    {
+        if (!GodotObject.IsInstanceValid(_screen))
+        {
+            return;
+        }
+
+        SelectedPlayerIconRef(_screen) = null;
+
+        FreeChildrenOf(PlayerIconContainerRef(_screen));
+        FreeChildrenOf(PotionHolderRef(_screen));
+        FreeChildrenOf(BadgeContainerRef(_screen));
+
+        NMapPointHistory? mapPointHistory = MapPointHistoryRef(_screen);
+        if (mapPointHistory != null && GodotObject.IsInstanceValid(mapPointHistory))
+        {
+            FreeChildrenOf(MapActContainerRef(mapPointHistory));
+            MapActHistoriesRef(mapPointHistory).Clear();
+        }
+
+        NRelicHistory? relicHistory = RelicHistoryRef(_screen);
+        if (relicHistory != null && GodotObject.IsInstanceValid(relicHistory))
+        {
+            FreeChildrenOf(RelicContainerRef(relicHistory));
+        }
+
+        NDeckHistory? deckHistory = DeckHistoryRef(_screen);
+        if (deckHistory != null && GodotObject.IsInstanceValid(deckHistory))
+        {
+            FreeChildrenOf(DeckCardContainerRef(deckHistory));
+            DeckAllCardsRef(deckHistory).Clear();
+        }
+    }
+
+    private static void FreeChildrenOf(Control? container)
+    {
+        if (container == null || !GodotObject.IsInstanceValid(container))
+        {
+            return;
+        }
+
+        foreach (Node child in container.GetChildren())
+        {
+            container.RemoveChildSafely(child);
+            child.QueueFreeSafely();
+        }
     }
 
     public void ReattachToLiveScreen()
@@ -455,35 +1572,37 @@ internal sealed class RunHistoryFilterBar
             return;
         }
 
-        PopulateCharacterDropdown();
-        UpdatePlayerCountUi();
-        UpdateMoreFiltersButtonLabel();
-        _moreFiltersPanel?.RefreshState();
-
-        List<string>? runNames = RunNamesRef(_screen);
-        int count = runNames?.Count ?? 0;
-        if (_matchCountLabel != null)
-        {
-            _matchCountLabel.Text = count == 1 ? "1 run" : $"{count} runs";
-        }
-        UpdateMoreFiltersMatchSummary();
-
-        int currentIndex = IndexRef(_screen);
-        if (count > 0 && currentIndex >= 0 && currentIndex < count)
-        {
-            SyncSelectedRunLabel(currentIndex);
-        }
+        OnSubmenuOpenedAsync();
     }
 
     public void Dispose()
     {
-        _loadGeneration++;
-        _isIndexing = false;
-        _pendingApplyAfterIndex = false;
-        _pendingRefreshRunSelectorAfterIndex = false;
-        CloseAllDropdowns();
-        _moreFiltersPanel?.Hide();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        RunHistorySettingsStore.Instance.ChunkSizeChanged -= OnChunkSizeSettingChanged;
+
+        if (GodotObject.IsInstanceValid(_screen))
+        {
+            _screen.SubmenuClosed -= OnSubmenuClosed;
+            _screen.TreeExited -= OnScreenTreeExited;
+        }
+
+        DiscardAllInMemoryState();
+        _queryController.Dispose();
+        _chunkCache.Dispose();
+
+        foreach (NativeDropdown dd in _dropdowns)
+        {
+            dd.Dispose();
+        }
+        _dropdowns.Clear();
+
         _seedCopyController?.Dispose();
+        _skeletonOverlay?.Dispose();
 
         FreeControl(_leftFilters);
         FreeControl(_runSelectorHolder);
@@ -577,233 +1696,7 @@ internal sealed class RunHistoryFilterBar
         _sortDirectionDropdown?.SetSelectedText(RunFilterEngine.GetSortDirectionLabel(_state.SortDirection));
     }
 
-    /// <summary>
-    /// Called after vanilla NRunHistory.OnSubmenuOpened(). Resets to default options so no
-    /// filtering/sorting or extra disk I/O runs on initial screen open.
-    /// </summary>
-    public void OnSubmenuOpened()
-    {
-        _loadGeneration++;
-        _indexReady = false;
-        _isIndexing = false;
-        _pendingApplyAfterIndex = false;
-        _pendingRefreshRunSelectorAfterIndex = false;
-        _allRuns.Clear();
-        _filteredRuns.Clear();
-
-        _state.ResetAll();
-        _outcomeDropdown?.SetSelectedText(RunFilterEngine.GetOutcomeLabel(_state.Outcome));
-        _gameTypeDropdown?.SetSelectedText(RunFilterEngine.GetGameTypeLabel(_state.GameType));
-        _sortFieldDropdown?.SetSelectedText(RunFilterEngine.GetSortFieldLabel(_state.SortBy));
-        _sortDirectionDropdown?.SetSelectedText(RunFilterEngine.GetSortDirectionLabel(_state.SortDirection));
-        UpdatePlayerCountUi();
-
-        HideEmptyState();
-        PopulateCharacterDropdown();
-        _runSelectorDropdown?.InvalidateLazyItems();
-        UpdateMoreFiltersButtonLabel();
-        _moreFiltersPanel?.RefreshState();
-
-        int totalRuns = RunNamesRef(_screen).Count;
-        if (_matchCountLabel != null)
-        {
-            _matchCountLabel.Text = $"{totalRuns} runs";
-        }
-        UpdateMoreFiltersMatchSummary();
-
-        // Vanilla just loaded index 0 into _history; update the Run Selector label with zero extra I/O
-        SyncSelectedRunLabel(IndexRef(_screen));
-    }
-
-    private void OnMoreFiltersChanged()
-    {
-        UpdateMoreFiltersButtonLabel();
-        RequestFilterOrSortUpdate();
-    }
-
-    private void UpdateMoreFiltersButtonLabel()
-    {
-        if (_moreFiltersButton == null)
-        {
-            return;
-        }
-
-        int count = _state.ActiveMoreFilterCount;
-        _moreFiltersButton.Text = count > 0 ? $"More Filters ({count})" : "More Filters";
-        _moreFiltersButton.AddThemeColorOverride("font_color", count > 0 ? GoldColor : CreamColor);
-    }
-
-    private void UpdateMoreFiltersMatchSummary()
-    {
-        if (_moreFiltersPanel == null)
-        {
-            return;
-        }
-
-        if (_isIndexing)
-        {
-            _moreFiltersPanel.UpdateMatchSummary("Loading runs...");
-            return;
-        }
-
-        if (_indexReady)
-        {
-            _moreFiltersPanel.UpdateMatchSummary(
-                _filteredRuns.Count == _allRuns.Count
-                    ? $"{_allRuns.Count} runs"
-                    : $"Showing {_filteredRuns.Count} / {_allRuns.Count} runs");
-            return;
-        }
-
-        _moreFiltersPanel.UpdateMatchSummary($"{RunNamesRef(_screen).Count} runs");
-    }
-
-    private void RequestFilterOrSortUpdate()
-    {
-        if (_indexReady)
-        {
-            ApplyFiltersAndRefresh();
-            return;
-        }
-
-        _pendingApplyAfterIndex = true;
-        StartBackgroundIndexing();
-    }
-
-    private void StartBackgroundIndexing()
-    {
-        if (_isIndexing || _indexReady)
-        {
-            return;
-        }
-
-        int generation = ++_loadGeneration;
-        int profileId = SaveManager.Instance.CurrentProfileId;
-        string cachePrefix = $"{profileId}:";
-
-        List<string> allNames = SaveManager.Instance.GetAllRunHistoryNames();
-        var missingNames = new List<string>();
-        for (int i = 0; i < allNames.Count; i++)
-        {
-            if (!GlobalSummaryCache.ContainsKey(cachePrefix + allNames[i]))
-            {
-                missingNames.Add(allNames[i]);
-            }
-        }
-
-        // Everything already cached from earlier in this session -> instant (< 1 ms)
-        if (missingNames.Count == 0)
-        {
-            CompleteIndexing(allNames, cachePrefix);
-            return;
-        }
-
-        _isIndexing = true;
-        if (_matchCountLabel != null)
-        {
-            _matchCountLabel.Text = $"Loading {allNames.Count} runs...";
-        }
-
-        Dictionary<string, string> charNames = SnapshotCharacterDisplayNames();
-        ulong localPlayerId = TryGetLocalPlayerId();
-        string? historyDir = TryResolveGlobalHistoryDir();
-
-        Task.Run(() =>
-        {
-            var fallbackNames = new ConcurrentBag<string>();
-
-            Parallel.ForEach(missingNames, fileName =>
-            {
-                string cacheKey = cachePrefix + fileName;
-                if (GlobalSummaryCache.ContainsKey(cacheKey))
-                {
-                    return;
-                }
-
-                if (!string.IsNullOrEmpty(historyDir))
-                {
-                    string fullPath = Path.Combine(historyDir, fileName);
-                    if (File.Exists(fullPath))
-                    {
-                        try
-                        {
-                            byte[] bytes = File.ReadAllBytes(fullPath);
-                            RunSummary summary = FastRunSummaryParser.Parse(fileName, bytes, localPlayerId, charNames);
-                            GlobalSummaryCache[cacheKey] = summary;
-                            return;
-                        }
-                        catch
-                        {
-                            // Fall through to SaveManager fallback
-                        }
-                    }
-                }
-
-                fallbackNames.Add(fileName);
-            });
-
-            Callable.From(() =>
-            {
-                if (generation != _loadGeneration || !GodotObject.IsInstanceValid(_screen))
-                {
-                    return;
-                }
-
-                foreach (string fileName in fallbackNames)
-                {
-                    string cacheKey = cachePrefix + fileName;
-                    if (!GlobalSummaryCache.ContainsKey(cacheKey))
-                    {
-                        GlobalSummaryCache[cacheKey] = LoadRunSummaryViaSaveManager(fileName);
-                    }
-                }
-
-                _isIndexing = false;
-                CompleteIndexing(allNames, cachePrefix);
-            }).CallDeferred();
-        });
-    }
-
-    private void CompleteIndexing(IReadOnlyList<string> allNames, string cachePrefix)
-    {
-        _allRuns.Clear();
-        for (int i = 0; i < allNames.Count; i++)
-        {
-            if (GlobalSummaryCache.TryGetValue(cachePrefix + allNames[i], out RunSummary? summary))
-            {
-                _allRuns.Add(summary);
-            }
-        }
-
-        _indexReady = true;
-        PopulateCharacterDropdown();
-
-        bool shouldApply = _pendingApplyAfterIndex;
-        bool shouldRefreshSelector = _pendingRefreshRunSelectorAfterIndex;
-        _pendingApplyAfterIndex = false;
-        _pendingRefreshRunSelectorAfterIndex = false;
-
-        if (shouldApply || !_state.IsDefault)
-        {
-            ApplyFiltersAndRefresh();
-        }
-        else
-        {
-            // Keep vanilla order (Date Descending) populated into _filteredRuns for the Run Selector
-            _filteredRuns.Clear();
-            _filteredRuns.AddRange(RunFilterEngine.Apply(_allRuns, _state));
-            UpdateMatchCountLabel();
-            _runSelectorDropdown?.InvalidateLazyItems();
-            SyncSelectedRunLabel(IndexRef(_screen));
-        }
-
-        if (shouldRefreshSelector && _runSelectorDropdown != null && _runSelectorDropdown.IsOpen)
-        {
-            _runSelectorDropdown.InvalidateLazyItems();
-        }
-    }
-
-    private void PopulateCharacterDropdown()
+    private void PopulateCharacterDropdown(IReadOnlyList<RunSummary> loadedSummaries)
     {
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var options = new List<(string Label, string? Value)>
@@ -832,8 +1725,9 @@ internal sealed class RunHistoryFilterBar
             Log.Warn($"[RunHistoryPlus] Error reading ModelDb.AllCharacters: {ex.Message}");
         }
 
-        foreach (RunSummary run in _allRuns)
+        for (int i = 0; i < loadedSummaries.Count; i++)
         {
+            RunSummary run = loadedSummaries[i];
             if (!run.LoadSucceeded)
             {
                 continue;
@@ -846,6 +1740,17 @@ internal sealed class RunHistoryFilterBar
                     options.Add((FormatFallbackCharacterName(charId), charId));
                 }
             }
+        }
+
+        if (_knownCharacterIds.Count == seenIds.Count && seenIds.SetEquals(_knownCharacterIds))
+        {
+            return;
+        }
+
+        _knownCharacterIds.Clear();
+        foreach (string id in seenIds)
+        {
+            _knownCharacterIds.Add(id);
         }
 
         if (!string.IsNullOrEmpty(_state.CharacterId) && !seenIds.Contains(_state.CharacterId))
@@ -865,6 +1770,75 @@ internal sealed class RunHistoryFilterBar
             RequestFilterOrSortUpdate();
         });
         _characterDropdown?.SetSelectedText(selectedLabel);
+    }
+
+    private void OnMoreFiltersChanged()
+    {
+        UpdateMoreFiltersButtonLabel();
+        RequestFilterOrSortUpdate();
+    }
+
+    private void UpdateMoreFiltersButtonLabel()
+    {
+        if (_moreFiltersButton == null)
+        {
+            return;
+        }
+
+        int count = _state.ActiveMoreFilterCount;
+        _moreFiltersButton.Text = count > 0 ? $"More Filters ({count})" : "More Filters";
+        _moreFiltersButton.AddThemeColorOverride("font_color", count > 0 ? GoldColor : CreamColor);
+    }
+
+    private void UpdateMoreFiltersMatchSummary()
+    {
+        if (_moreFiltersPanel == null)
+        {
+            return;
+        }
+
+        if (_isEnumerating)
+        {
+            _moreFiltersPanel.UpdateMatchSummary("Loading runs...");
+            return;
+        }
+
+        int total = _queryController.TotalFileCount;
+        if (_isQueryScanning)
+        {
+            _moreFiltersPanel.UpdateMatchSummary(
+                _state.SortBy == SortField.Date
+                    ? $"{_activeEntries.Count} matches (scanning...)"
+                    : "Sorting runs...");
+            return;
+        }
+
+        _moreFiltersPanel.UpdateMatchSummary(
+            _activeEntries.Count == total
+                ? $"{total} runs"
+                : $"Showing {_activeEntries.Count} / {total} runs");
+    }
+
+    private void UpdateMatchCountDisplay(int scanned = 0, int total = 0)
+    {
+        int totalFiles = total > 0 ? total : _queryController.TotalFileCount;
+        if (_matchCountLabel != null)
+        {
+            if (_isQueryScanning)
+            {
+                _matchCountLabel.Text = _state.SortBy == SortField.Date
+                    ? $"{_activeEntries.Count} matches ({scanned}/{totalFiles})"
+                    : $"Scanning {scanned}/{totalFiles}...";
+            }
+            else
+            {
+                _matchCountLabel.Text = _activeEntries.Count == totalFiles
+                    ? (_activeEntries.Count == 1 ? "1 run" : $"{_activeEntries.Count} runs")
+                    : $"Showing {_activeEntries.Count} / {totalFiles}";
+            }
+        }
+
+        UpdateMoreFiltersMatchSummary();
     }
 
     private void OnPlayerCountPreview(int minPlayers, int maxPlayers)
@@ -908,245 +1882,50 @@ internal sealed class RunHistoryFilterBar
         RequestFilterOrSortUpdate();
     }
 
-    public void ApplyFiltersAndRefresh()
-    {
-        if (!_indexReady)
-        {
-            return;
-        }
-
-        List<string> runNames = RunNamesRef(_screen);
-        int currentIndex = IndexRef(_screen);
-        string? previousFileName = (currentIndex >= 0 && currentIndex < runNames.Count)
-            ? runNames[currentIndex]
-            : null;
-
-        _filteredRuns.Clear();
-        _filteredRuns.AddRange(RunFilterEngine.Apply(_allRuns, _state));
-
-        runNames.Clear();
-        foreach (RunSummary run in _filteredRuns)
-        {
-            runNames.Add(run.FileName);
-        }
-
-        UpdateMatchCountLabel();
-        _runSelectorDropdown?.InvalidateLazyItems();
-
-        if (_filteredRuns.Count == 0)
-        {
-            ShowEmptyState();
-            _runSelectorDropdown?.SetSelectedText("No matching runs");
-            return;
-        }
-
-        HideEmptyState();
-
-        // Always jump to index 0 (the first/most-recent run under the updated filter & sort)
-        const int targetIndex = 0;
-        bool sameRunDisplayed = !string.IsNullOrEmpty(previousFileName) &&
-            string.Equals(_filteredRuns[targetIndex].FileName, previousFileName, StringComparison.Ordinal);
-
-        if (sameRunDisplayed)
-        {
-            IndexRef(_screen) = targetIndex;
-            UpdateArrowButtons(targetIndex, _filteredRuns.Count);
-            SyncSelectedRunLabel(targetIndex);
-        }
-        else
-        {
-            TaskHelper.RunSafely(RefreshAndSelectRunDelegate(_screen, targetIndex));
-            SyncSelectedRunLabel(targetIndex);
-        }
-    }
-
     private void UpdateArrowButtons(int index, int total)
     {
         NRunHistoryArrowButton? prev = PrevButtonRef(_screen);
-        if (prev != null)
+        if (prev != null && GodotObject.IsInstanceValid(prev))
         {
-            bool hasPrev = index < total - 1;
+            bool hasPrev = total > 0 && index < total - 1;
             prev.SetEnabled(hasPrev);
             prev.Visible = hasPrev;
         }
 
         NRunHistoryArrowButton? next = NextButtonRef(_screen);
-        if (next != null)
+        if (next != null && GodotObject.IsInstanceValid(next))
         {
-            bool hasNext = index > 0;
+            bool hasNext = total > 0 && index > 0;
             next.SetEnabled(hasNext);
             next.Visible = hasNext;
         }
     }
 
-    private void ConfigureLazyRunSelectorDropdown()
+    private void SetScreenContentsVisible(bool visible)
     {
-        _runSelectorDropdown?.SetLazyItems(() =>
+        NScrollableContainer? screenContents = ScreenContentsRef(_screen);
+        if (screenContents != null && GodotObject.IsInstanceValid(screenContents))
         {
-            if (!_indexReady)
-            {
-                _pendingRefreshRunSelectorAfterIndex = true;
-                StartBackgroundIndexing();
-
-                if (!_indexReady)
-                {
-                    return new List<(string Label, Action OnSelected)>
-                    {
-                        ("Loading runs...", () => { })
-                    };
-                }
-            }
-
-            if (_filteredRuns.Count == 0)
-            {
-                return Array.Empty<(string Label, Action OnSelected)>();
-            }
-
-            ResizeRunSelectorToFit(_filteredRuns, IndexRef(_screen));
-
-            var items = new List<(string Label, Action OnSelected)>(_filteredRuns.Count);
-            for (int i = 0; i < _filteredRuns.Count; i++)
-            {
-                int capturedIndex = i;
-                string label = RunFilterEngine.FormatRunLabelBbcode(_filteredRuns[i]);
-                items.Add((label, () =>
-                {
-                    if (capturedIndex >= 0 && capturedIndex < _filteredRuns.Count)
-                    {
-                        TaskHelper.RunSafely(RefreshAndSelectRunDelegate(_screen, capturedIndex));
-                        SyncSelectedRunLabel(capturedIndex);
-                    }
-                }));
-            }
-            return items;
-        });
+            screenContents.Visible = visible;
+        }
     }
 
-    private void ResizeRunSelectorToFit(IReadOnlyList<RunSummary> runs, int selectedIndex = 0)
+    private void SetOutOfDateVisualVisible(bool visible)
     {
-        if (_runSelectorDropdown == null || _runSelectorHolder == null || runs.Count == 0)
+        Control? outOfDate = OutOfDateVisualRef(_screen);
+        if (outOfDate != null && GodotObject.IsInstanceValid(outOfDate))
         {
-            return;
-        }
-
-        float maxTextWidth = 0f;
-        for (int i = 0; i < runs.Count; i++)
-        {
-            if (!runs[i].LoadSucceeded)
-            {
-                continue;
-            }
-
-            string plain = RunFilterEngine.FormatRunLabel(runs[i]);
-            // Measure items at their actual rendered font size (18), and the selected header at 20
-            int size = i == selectedIndex ? 20 : 18;
-            float w = MeasureTextWidth(plain, size);
-            if (w > maxTextWidth)
-            {
-                maxTextWidth = w;
-            }
-        }
-
-        // Left padding (10) + right arrow/scrollbar clearance (34)
-        float targetWidth = Mathf.Clamp(Mathf.Ceil(maxTextWidth + 44f), 300f, 560f);
-        ApplyRunSelectorWidth(targetWidth);
-    }
-
-    private void ResizeRunSelectorToFitText(string plainText)
-    {
-        if (_runSelectorDropdown == null || _runSelectorHolder == null)
-        {
-            return;
-        }
-
-        float textWidth = MeasureTextWidth(plainText, 20);
-        float targetWidth = Mathf.Clamp(Mathf.Ceil(textWidth + 44f), 300f, 560f);
-        ApplyRunSelectorWidth(targetWidth);
-    }
-
-    private void ApplyRunSelectorWidth(float width)
-    {
-        if (_runSelectorDropdown == null || _runSelectorHolder == null)
-        {
-            return;
-        }
-
-        _runSelectorHolder.OffsetLeft = -width * 0.5f;
-        _runSelectorHolder.OffsetRight = width * 0.5f;
-        PlaceChild(_runSelectorDropdown.Root, 0f, 0f, width, 42f);
-        _runSelectorDropdown.SetWidth(width);
-    }
-
-    private float MeasureTextWidth(string text, int fontSize)
-    {
-        if (_boldFont != null)
-        {
-            return _boldFont.GetStringSize(text, HorizontalAlignment.Left, -1f, fontSize).X;
-        }
-
-        return text.Length * (fontSize * 0.56f);
-    }
-
-    public void SyncSelectedRunLabel(int index)
-    {
-        _seedCopyController?.OnRunChanged();
-
-        if (_runSelectorDropdown == null)
-        {
-            return;
-        }
-
-        if (_indexReady)
-        {
-            if (_filteredRuns.Count == 0 || index < 0 || index >= _filteredRuns.Count)
-            {
-                _runSelectorDropdown.SetSelectedText("No matching runs");
-                return;
-            }
-
-            ResizeRunSelectorToFit(_filteredRuns, IndexRef(_screen));
-            _runSelectorDropdown.SetSelectedText(RunFilterEngine.FormatRunLabelBbcode(_filteredRuns[index]));
-            return;
-        }
-
-        // Unindexed fast path: format directly from the currently loaded _history with zero extra disk I/O
-        List<string> runNames = RunNamesRef(_screen);
-        RunHistory? history = HistoryRef(_screen);
-        if (history != null && index >= 0 && index < runNames.Count)
-        {
-            string fileName = runNames[index];
-            RunSummary summary = BuildSummaryFromLoadedHistory(fileName, history);
-            string cacheKey = $"{SaveManager.Instance.CurrentProfileId}:{fileName}";
-            GlobalSummaryCache[cacheKey] = summary;
-            ResizeRunSelectorToFitText(RunFilterEngine.FormatRunLabel(summary));
-            _runSelectorDropdown.SetSelectedText(RunFilterEngine.FormatRunLabelBbcode(summary));
-        }
-        else if (runNames.Count == 0)
-        {
-            _runSelectorDropdown.SetSelectedText("No matching runs");
+            outOfDate.Visible = visible;
         }
     }
 
     public void ShowEmptyState()
     {
-        NScrollableContainer? screenContents = ScreenContentsRef(_screen);
-        if (screenContents != null) screenContents.Visible = false;
+        SetScreenContentsVisible(false);
+        SetOutOfDateVisualVisible(false);
+        UpdateArrowButtons(0, 0);
 
-        NRunHistoryArrowButton? prev = PrevButtonRef(_screen);
-        if (prev != null)
-        {
-            prev.Disable();
-            prev.Visible = false;
-        }
-
-        NRunHistoryArrowButton? next = NextButtonRef(_screen);
-        if (next != null)
-        {
-            next.Disable();
-            next.Visible = false;
-        }
-
-        if (_emptyStateOverlay != null)
+        if (_emptyStateOverlay != null && GodotObject.IsInstanceValid(_emptyStateOverlay))
         {
             _emptyStateOverlay.Visible = true;
         }
@@ -1154,25 +1933,10 @@ internal sealed class RunHistoryFilterBar
 
     private void HideEmptyState()
     {
-        NScrollableContainer? screenContents = ScreenContentsRef(_screen);
-        if (screenContents != null) screenContents.Visible = true;
-
-        if (_emptyStateOverlay != null)
+        if (_emptyStateOverlay != null && GodotObject.IsInstanceValid(_emptyStateOverlay))
         {
             _emptyStateOverlay.Visible = false;
         }
-    }
-
-    private void UpdateMatchCountLabel()
-    {
-        if (_matchCountLabel != null)
-        {
-            _matchCountLabel.Text = _filteredRuns.Count == _allRuns.Count
-                ? $"{_allRuns.Count} runs"
-                : $"Showing {_filteredRuns.Count} / {_allRuns.Count}";
-        }
-
-        UpdateMoreFiltersMatchSummary();
     }
 
     private Control BuildEmptyStateOverlay(Font? boldFont, Font? regularFont)
@@ -1223,6 +1987,246 @@ internal sealed class RunHistoryFilterBar
         vbox.AddChild(btnRow);
 
         return container;
+    }
+
+    private RunSummary LoadRunSummaryOnBackgroundThread(string fileName, CancellationToken ct)
+    {
+        string? historyDir = _sessionHistoryDir;
+        ulong localPlayerId = _sessionLocalPlayerId;
+        Dictionary<string, string> charNames = _sessionCharNames;
+        if (string.IsNullOrEmpty(historyDir))
+        {
+            return FastRunSummaryParser.Unreadable(fileName);
+        }
+
+        string fullPath = Path.Combine(historyDir, fileName);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!File.Exists(fullPath))
+            {
+                return FastRunSummaryParser.Unreadable(fileName);
+            }
+
+            byte[] bytes = File.ReadAllBytes(fullPath);
+            ct.ThrowIfCancellationRequested();
+            return FastRunSummaryParser.Parse(fileName, bytes, localPlayerId, charNames);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return FastRunSummaryParser.Unreadable(fileName);
+        }
+    }
+
+    private async Task<RunHistoryLoadOutcome> LoadFullRunOnBackgroundThreadAsync(string fileName, CancellationToken ct)
+    {
+        string? historyDir = _sessionHistoryDir;
+        ulong localPlayerId = _sessionLocalPlayerId;
+        Dictionary<string, string> charNames = _sessionCharNames;
+        int latestVersion = _sessionLatestSchemaVersion;
+        int minSupportedVersion = _sessionMinSupportedSchemaVersion;
+        Dictionary<int, IMigration> migrations = _sessionMigrationsByFromVersion;
+
+        if (string.IsNullOrEmpty(historyDir) || latestVersion <= 0)
+        {
+            return new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                NeedsMainThreadFallback = true
+            };
+        }
+
+        string fullPath = Path.Combine(historyDir, fileName);
+        if (!File.Exists(fullPath))
+        {
+            return new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                NeedsMainThreadFallback = true
+            };
+        }
+
+        try
+        {
+            byte[] bytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            if (!FastRunSummaryParser.TryReadSchemaVersion(bytes, out int schemaVersion))
+            {
+                return new RunHistoryLoadOutcome
+                {
+                    FileName = fileName,
+                    NeedsMainThreadFallback = true
+                };
+            }
+
+            RunHistory? history = null;
+            if (schemaVersion == latestVersion)
+            {
+                history = JsonSerializer.Deserialize(bytes, JsonSerializationUtility.GetTypeInfo<RunHistory>());
+            }
+            else if (schemaVersion >= minSupportedVersion && schemaVersion < latestVersion && migrations.Count > 0)
+            {
+                JsonNode? parsedNode = JsonNode.Parse(bytes);
+                if (parsedNode is JsonObject jsonObj)
+                {
+                    MigratingData data = new MigratingData(jsonObj);
+                    int ver = schemaVersion;
+                    bool migrationOk = true;
+                    SuppressMigrationInfoLogPatch.BeginSuppression();
+                    try
+                    {
+                        while (ver < latestVersion)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            if (!migrations.TryGetValue(ver, out IMigration? migration))
+                            {
+                                migrationOk = false;
+                                break;
+                            }
+
+                            data = migration.Migrate(data);
+                            ver = migration.ToVersion;
+                        }
+                    }
+                    finally
+                    {
+                        SuppressMigrationInfoLogPatch.EndSuppression();
+                    }
+
+                    if (migrationOk)
+                    {
+                        history = data.GetRawNode().Deserialize(JsonSerializationUtility.GetTypeInfo<RunHistory>());
+                    }
+                }
+            }
+
+            if (history == null)
+            {
+                return new RunHistoryLoadOutcome
+                {
+                    FileName = fileName,
+                    NeedsMainThreadFallback = true
+                };
+            }
+
+            RunSummary summary = BuildSummaryFromHistoryOffThread(
+                fileName,
+                history,
+                localPlayerId,
+                charNames);
+            return new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                History = history,
+                Summary = summary
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                NeedsMainThreadFallback = true
+            };
+        }
+    }
+
+    private RunHistoryLoadOutcome LoadRunOutcomeViaSaveManagerOnMainThread(string fileName)
+    {
+        try
+        {
+            ReadSaveResult<RunHistory> result = SaveManager.Instance.LoadRunHistory(fileName);
+            if (!result.Success || result.SaveData == null)
+            {
+                return new RunHistoryLoadOutcome
+                {
+                    FileName = fileName,
+                    Failed = true,
+                    ErrorMessage = $"{result.ErrorMessage} ({result.Status})"
+                };
+            }
+
+            RunSummary summary = BuildSummaryFromLoadedHistory(fileName, result.SaveData);
+            return new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                History = result.SaveData,
+                Summary = summary
+            };
+        }
+        catch (Exception ex)
+        {
+            return new RunHistoryLoadOutcome
+            {
+                FileName = fileName,
+                Failed = true,
+                ErrorMessage = ex.Message
+            };
+        }
+    }
+
+    internal static string? TryResolveHistoryDirPath()
+    {
+        try
+        {
+            string scopedUserPath = SaveManager.Instance.GetProfileScopedPath(
+                Path.Combine(UserDataPathProvider.SavesDir, "history"));
+            return ProjectSettings.GlobalizePath(scopedUserPath);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"[RunHistoryPlus] Could not resolve history dir path: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string? TryResolveExistingHistoryDir()
+    {
+        string? path = TryResolveHistoryDirPath();
+        return !string.IsNullOrEmpty(path) && Directory.Exists(path) ? path : null;
+    }
+
+    private static void SnapshotRunHistoryMigrations(
+        out int latestVersion,
+        out int minSupportedVersion,
+        out Dictionary<int, IMigration> migrationsByFromVersion)
+    {
+        latestVersion = -1;
+        minSupportedVersion = 8;
+        migrationsByFromVersion = new Dictionary<int, IMigration>();
+
+        try
+        {
+            if (RunHistorySaveManagerField?.GetValue(SaveManager.Instance) is RunHistorySaveManager rhManager &&
+                MigrationManagerField?.GetValue(rhManager) is MigrationManager migrationManager)
+            {
+                latestVersion = migrationManager.GetLatestVersion<RunHistory>();
+
+                if (MinimumSupportedVersionsField?.GetValue(migrationManager) is Dictionary<Type, int> minMap &&
+                    minMap.TryGetValue(typeof(RunHistory), out int minVer))
+                {
+                    minSupportedVersion = minVer;
+                }
+
+                foreach (IMigration migration in migrationManager.GetMigrationsForType(typeof(RunHistory)))
+                {
+                    migrationsByFromVersion[migration.FromVersion] = migration;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"[RunHistoryPlus] Could not snapshot RunHistory migrations: {ex.Message}");
+        }
     }
 
     private static void PlaceChild(Control control, float x, float y, float width, float height)
@@ -1282,43 +2286,63 @@ internal sealed class RunHistoryFilterBar
         }
     }
 
-    private static string? TryResolveGlobalHistoryDir()
+    private static RunSummary BuildSummaryFromHistoryOffThread(
+        string fileName,
+        RunHistory history,
+        ulong localPlayerId,
+        IReadOnlyDictionary<string, string> charDisplayNames)
     {
-        try
+        int floorCount = history.MapPointHistory.Sum(act => act.Count);
+        RunHistoryPlayer? primaryPlayer = (localPlayerId != 0
+            ? history.Players.FirstOrDefault(p => p.Id == localPlayerId)
+            : null) ?? history.Players.FirstOrDefault();
+
+        string primaryCharId = primaryPlayer?.Character.Entry ?? string.Empty;
+        string primaryCharName = !string.IsNullOrEmpty(primaryCharId) &&
+            charDisplayNames.TryGetValue(primaryCharId, out string? mapped) &&
+            !string.IsNullOrWhiteSpace(mapped)
+                ? mapped
+                : FormatFallbackCharacterName(primaryCharId);
+
+        int badgeCount = primaryPlayer?.Badges.Count() ?? 0;
+        int relicCount = primaryPlayer?.Relics.Count() ?? 0;
+        int cardCount = primaryPlayer?.Deck.Count() ?? 0;
+        IReadOnlyList<string> playerCharIds = string.IsNullOrEmpty(primaryCharId)
+            ? Array.Empty<string>()
+            : new[] { primaryCharId };
+
+        var playerRelicIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (primaryPlayer != null)
         {
-            string scopedUserPath = SaveManager.Instance.GetProfileScopedPath(
-                Path.Combine(UserDataPathProvider.SavesDir, "history"));
-            string globalPath = ProjectSettings.GlobalizePath(scopedUserPath);
-            if (Directory.Exists(globalPath))
+            foreach (var relic in primaryPlayer.Relics)
             {
-                return globalPath;
+                string? entry = relic.Id?.Entry;
+                if (!string.IsNullOrEmpty(entry))
+                {
+                    playerRelicIds.Add(entry);
+                }
             }
         }
-        catch (Exception ex)
-        {
-            Log.Warn($"[RunHistoryPlus] Could not resolve global history dir: {ex.Message}");
-        }
 
-        return null;
-    }
-
-    private static RunSummary LoadRunSummaryViaSaveManager(string fileName)
-    {
-        try
-        {
-            ReadSaveResult<RunHistory> result = SaveManager.Instance.LoadRunHistory(fileName);
-            if (!result.Success || result.SaveData == null)
-            {
-                return FastRunSummaryParser.Unreadable(fileName);
-            }
-
-            return BuildSummaryFromLoadedHistory(fileName, result.SaveData);
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"[RunHistoryPlus] Failed to summarize run '{fileName}': {ex.Message}");
-            return FastRunSummaryParser.Unreadable(fileName);
-        }
+        return new RunSummary(
+            fileName,
+            history.StartTime,
+            history.RunTime,
+            history.Ascension,
+            floorCount,
+            badgeCount,
+            relicCount,
+            cardCount,
+            history.Win,
+            history.WasAbandoned,
+            ResolveGameType(history),
+            primaryCharId,
+            primaryCharName,
+            playerCharIds,
+            playerRelicIds,
+            history.Players.Count,
+            history.Seed,
+            true);
     }
 
     private static RunSummary BuildSummaryFromLoadedHistory(string fileName, RunHistory history)

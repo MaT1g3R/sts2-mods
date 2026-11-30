@@ -1,9 +1,13 @@
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
+using MegaCrit.Sts2.Core.Nodes.Relics;
 using MegaCrit.Sts2.Core.Nodes.Screens.RunHistoryScreen;
+using MegaCrit.Sts2.Core.Runs;
 using RunHistoryPlus.UI;
 
 namespace RunHistoryPlus.Patches;
@@ -15,6 +19,8 @@ internal static class RunHistoryFilterBarRegistry
 
     public static RunHistoryFilterBar GetOrCreate(NRunHistory screen)
     {
+        PruneDeadScreens();
+
         if (!Bars.TryGetValue(screen, out RunHistoryFilterBar? bar))
         {
             bar = new RunHistoryFilterBar(screen);
@@ -45,6 +51,18 @@ internal static class RunHistoryFilterBarRegistry
 
         TrackedScreens.Clear();
     }
+
+    private static void PruneDeadScreens()
+    {
+        for (int i = TrackedScreens.Count - 1; i >= 0; i--)
+        {
+            if (!TrackedScreens[i].TryGetTarget(out NRunHistory? screen) ||
+                !GodotObject.IsInstanceValid(screen))
+            {
+                TrackedScreens.RemoveAt(i);
+            }
+        }
+    }
 }
 
 [HarmonyPatch(typeof(NRunHistory), nameof(NRunHistory._Ready))]
@@ -63,51 +81,84 @@ internal static class RunHistoryReadyPatch
     }
 }
 
+[HarmonyPatch(typeof(NRunHistory), nameof(NRunHistory.CanBeShown))]
+internal static class RunHistoryCanBeShownPatch
+{
+    public static bool Prefix(ref bool __result)
+    {
+        try
+        {
+            string? historyDir = RunHistoryFilterBar.TryResolveHistoryDirPath();
+            if (!string.IsNullOrEmpty(historyDir))
+            {
+                __result = Directory.Exists(historyDir) && Directory.EnumerateFiles(historyDir, "*.run").Any();
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"[RunHistoryPlus] Fast CanBeShown check failed, falling back to vanilla: {ex.Message}");
+        }
+
+        return true;
+    }
+}
+
 [HarmonyPatch(typeof(NRunHistory), nameof(NRunHistory.OnSubmenuOpened))]
 internal static class RunHistoryOpenedPatch
 {
-    public static void Postfix(NRunHistory __instance)
+    public static bool Prefix(NRunHistory __instance)
     {
         try
         {
             RunHistoryFilterBar bar = RunHistoryFilterBarRegistry.GetOrCreate(__instance);
-            bar.OnSubmenuOpened();
+            bar.OnSubmenuOpenedAsync();
+            return false;
         }
         catch (Exception ex)
         {
-            Log.Error($"[RunHistoryPlus] Error refreshing filters in NRunHistory.OnSubmenuOpened: {ex}");
+            Log.Error($"[RunHistoryPlus] Error opening Run History asynchronously: {ex}");
+            return true;
         }
+    }
+}
+
+[HarmonyPatch(typeof(NRunHistory), "OnSubmenuShown")]
+internal static class RunHistoryShownPatch
+{
+    public static bool Prefix(NRunHistory __instance)
+    {
+        if (RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
+        {
+            // Suppress vanilla's synchronous CanBeShown() check, premature alpha fade-in,
+            // and arrow-enable while our async loader + skeleton manages screen reveal.
+            bar.OnSubmenuShown();
+            return false;
+        }
+
+        return true;
     }
 }
 
 [HarmonyPatch(typeof(NRunHistory), "RefreshAndSelectRun", new[] { typeof(int) })]
 internal static class RunHistorySelectRunPatch
 {
-    public static bool Prefix(NRunHistory __instance, List<string> ____runNames, ref Task __result)
-    {
-        if (____runNames.Count == 0 && RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
-        {
-            bar.ShowEmptyState();
-            __result = Task.CompletedTask;
-            return false;
-        }
-
-        return true;
-    }
-
-    public static void Postfix(NRunHistory __instance, int index)
+    public static bool Prefix(NRunHistory __instance, int index, ref Task __result)
     {
         try
         {
             if (RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
             {
-                bar.SyncSelectedRunLabel(index);
+                __result = bar.SelectRunAsync(index);
+                return false;
             }
         }
         catch (Exception ex)
         {
-            Log.Error($"[RunHistoryPlus] Error syncing run selector label: {ex}");
+            Log.Error($"[RunHistoryPlus] Error selecting run at index {index}: {ex}");
         }
+
+        return true;
     }
 }
 
@@ -125,7 +176,7 @@ internal static class RunHistoryHiddenPatch
         }
         catch (Exception ex)
         {
-            Log.Error($"[RunHistoryPlus] Error hiding filter popups: {ex}");
+            Log.Error($"[RunHistoryPlus] Error cleaning up Run History on hide: {ex}");
         }
     }
 }
@@ -148,6 +199,159 @@ internal static class RunHistoryInputPatch
         catch (Exception ex)
         {
             Log.Error($"[RunHistoryPlus] Error handling keyboard input in Run History: {ex}");
+        }
+
+        return true;
+    }
+}
+
+[HarmonyPatch(typeof(NRunHistory), "DisplayRun", new[] { typeof(RunHistory) })]
+internal static class RunHistoryDisplayRunPatch
+{
+    public static bool Prefix(NRunHistory __instance, RunHistory history)
+    {
+        try
+        {
+            if (RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
+            {
+                bar.RenderRunFast(history);
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[RunHistoryPlus] Fast DisplayRun failed, falling back to vanilla: {ex}");
+        }
+
+        return true;
+    }
+}
+
+[HarmonyPatch(typeof(NRunHistory), "SelectPlayer", new[] { typeof(NRunHistoryPlayerIcon) })]
+internal static class RunHistorySelectPlayerPatch
+{
+    public static bool Prefix(NRunHistory __instance, NRunHistoryPlayerIcon playerIcon)
+    {
+        try
+        {
+            if (RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
+            {
+                bar.SelectPlayerFast(playerIcon);
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[RunHistoryPlus] Fast SelectPlayer failed, falling back to vanilla: {ex}");
+        }
+
+        return true;
+    }
+}
+
+[HarmonyPatch(typeof(NRunHistory), "OnLeftButtonButtonReleased", new[] { typeof(NButton) })]
+internal static class RunHistoryLeftArrowPatch
+{
+    public static bool Prefix(NRunHistory __instance)
+    {
+        try
+        {
+            if (RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
+            {
+                bar.StepRun(1);
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[RunHistoryPlus] Error handling left arrow release: {ex}");
+        }
+
+        return true;
+    }
+}
+
+[HarmonyPatch(typeof(NRunHistory), "OnRightButtonButtonReleased", new[] { typeof(NButton) })]
+internal static class RunHistoryRightArrowPatch
+{
+    public static bool Prefix(NRunHistory __instance)
+    {
+        try
+        {
+            if (RunHistoryFilterBarRegistry.TryGet(__instance, out RunHistoryFilterBar? bar) && bar != null)
+            {
+                bar.StepRun(-1);
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[RunHistoryPlus] Error handling right arrow release: {ex}");
+        }
+
+        return true;
+    }
+}
+
+[HarmonyPatch(typeof(NRelicHistory), "OnRelicClicked", new[] { typeof(NRelic) })]
+internal static class RelicHistoryClickedPatch
+{
+    public static bool Prefix(NRelicHistory __instance, NRelic node)
+    {
+        try
+        {
+            FastRunHistoryRenderer.OpenInspectRelicForVisibleHolders(__instance, node);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[RunHistoryPlus] Error opening inspect relic screen for visible holders: {ex}");
+            return true;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(NDeckHistoryEntry), "Reload")]
+internal static class DeckHistoryEntryReloadPatch
+{
+    public static bool Prefix(NDeckHistoryEntry __instance)
+    {
+        try
+        {
+            FastRunHistoryRenderer.ReloadDeckEntrySinglePass(__instance);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[RunHistoryPlus] Single-pass deck entry reload failed, falling back to vanilla: {ex}");
+            return true;
+        }
+    }
+}
+
+[HarmonyPatch(typeof(Log), nameof(Log.Info), new[] { typeof(string), typeof(int) })]
+internal static class SuppressMigrationInfoLogPatch
+{
+    [ThreadStatic]
+    private static int _suppressionDepth;
+
+    public static void BeginSuppression() => _suppressionDepth++;
+
+    public static void EndSuppression()
+    {
+        if (_suppressionDepth > 0)
+        {
+            _suppressionDepth--;
+        }
+    }
+
+    public static bool Prefix(string? text)
+    {
+        if (_suppressionDepth > 0 &&
+            text != null &&
+            text.StartsWith("RunHistory migration", StringComparison.Ordinal))
+        {
+            return false;
         }
 
         return true;

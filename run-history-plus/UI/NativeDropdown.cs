@@ -62,11 +62,33 @@ internal sealed class NativeDropdown
     private readonly VBoxContainer _itemsContainer;
     private readonly NButton _dismisser;
 
+    private sealed class VirtualSlot
+    {
+        public required NDropdownItem Item;
+        public RichTextLabel? RichLabel;
+        public MegaLabel? PlainLabel;
+        public int BoundIndex = -1;
+    }
+
     private bool _isOpen;
     private bool _isHovered;
     private int _itemCount;
     private Func<IReadOnlyList<(string Label, Action OnSelected)>>? _lazyItemsProvider;
     private bool _lazyItemsDirty;
+
+    private bool _isVirtualMode;
+    private int _virtualCount;
+    private Func<int, string>? _virtualLabelProvider;
+    private Action<int>? _onVirtualItemSelected;
+    private Action<int, int>? _onVisibleRangeChanged;
+    private readonly List<VirtualSlot> _virtualSlots = new();
+    private Control? _topSpacer;
+    private Control? _bottomSpacer;
+    private int _poolStart = -1;
+    private int _lastVisibleFirst = -1;
+    private int _lastVisibleLast = -1;
+    private bool _processFrameConnected;
+    private SceneTree? _connectedTree;
 
     public Control Root => _root;
     public bool IsOpen => _isOpen;
@@ -291,6 +313,18 @@ internal sealed class NativeDropdown
             item.OffsetRight = _width;
         }
 
+        if (_topSpacer != null && GodotObject.IsInstanceValid(_topSpacer))
+        {
+            _topSpacer.CustomMinimumSize = new Vector2(_width, _topSpacer.CustomMinimumSize.Y);
+            _topSpacer.Size = new Vector2(_width, _topSpacer.Size.Y);
+        }
+
+        if (_bottomSpacer != null && GodotObject.IsInstanceValid(_bottomSpacer))
+        {
+            _bottomSpacer.CustomMinimumSize = new Vector2(_width, _bottomSpacer.CustomMinimumSize.Y);
+            _bottomSpacer.Size = new Vector2(_width, _bottomSpacer.Size.Y);
+        }
+
         RefreshContainerBounds();
     }
 
@@ -325,6 +359,11 @@ internal sealed class NativeDropdown
 
     public void SetItems<T>(IReadOnlyList<(string Label, T Value)> options, Action<T> onSelected)
     {
+        _isVirtualMode = false;
+        _virtualLabelProvider = null;
+        _onVirtualItemSelected = null;
+        _onVisibleRangeChanged = null;
+        _virtualCount = 0;
         _lazyItemsProvider = null;
         _lazyItemsDirty = false;
         var built = new List<(string Label, Action OnSelected)>(options.Count);
@@ -334,6 +373,90 @@ internal sealed class NativeDropdown
             built.Add((options[i].Label, () => onSelected(captured)));
         }
         BuildItemNodes(built);
+    }
+
+    public void EnableVirtualMode(
+        Func<int, string> labelProvider,
+        Action<int> onItemSelected,
+        Action<int, int>? onVisibleRangeChanged = null)
+    {
+        ClearItems();
+        _lazyItemsProvider = null;
+        _lazyItemsDirty = false;
+        _isVirtualMode = true;
+        _virtualLabelProvider = labelProvider;
+        _onVirtualItemSelected = onItemSelected;
+        _onVisibleRangeChanged = onVisibleRangeChanged;
+        _virtualCount = 0;
+        _itemCount = 0;
+        _itemsContainer.AddThemeConstantOverride("separation", 0);
+        RefreshContainerBounds();
+    }
+
+    public void SetVirtualCount(int count, bool resetScroll = false)
+    {
+        if (!_isVirtualMode)
+        {
+            return;
+        }
+
+        _virtualCount = Math.Max(0, count);
+        _itemCount = _virtualCount;
+
+        if (!_isOpen || !GodotObject.IsInstanceValid(_itemsContainer))
+        {
+            return;
+        }
+
+        EnsureVirtualPool();
+
+        if (resetScroll)
+        {
+            _itemsContainer.Position = Vector2.Zero;
+            TargetDragPosRef(_dropdownContainer) = Vector2.Zero;
+        }
+
+        int maxPoolStart = Math.Max(0, _virtualCount - _virtualSlots.Count);
+        int targetPoolStart = resetScroll ? 0 : Math.Clamp(_poolStart < 0 ? 0 : _poolStart, 0, maxPoolStart);
+        BindVirtualWindow(targetPoolStart, forceRebind: true);
+        RefreshContainerBounds();
+        NotifyVisibleRangeIfChanged(force: true);
+    }
+
+    public void RefreshVisibleVirtualItems()
+    {
+        if (!_isVirtualMode || !_isOpen || _virtualLabelProvider == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _virtualSlots.Count; i++)
+        {
+            VirtualSlot slot = _virtualSlots[i];
+            if (slot.Item.Visible && slot.BoundIndex >= 0 && slot.BoundIndex < _virtualCount)
+            {
+                SetSlotLabel(slot, _virtualLabelProvider(slot.BoundIndex));
+            }
+        }
+    }
+
+    public IReadOnlyList<int> GetVisibleVirtualIndices()
+    {
+        if (!_isVirtualMode || !_isOpen || _virtualCount == 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        var indices = new List<int>(_virtualSlots.Count);
+        for (int i = 0; i < _virtualSlots.Count; i++)
+        {
+            VirtualSlot slot = _virtualSlots[i];
+            if (slot.Item.Visible && slot.BoundIndex >= 0 && slot.BoundIndex < _virtualCount)
+            {
+                indices.Add(slot.BoundIndex);
+            }
+        }
+        return indices;
     }
 
     /// <summary>
@@ -402,31 +525,7 @@ internal sealed class NativeDropdown
             _itemsContainer.AddChildSafely(item);
 
             MegaLabel? itemLabel = item.GetNodeOrNull<MegaLabel>("Label");
-            if (_useRichText)
-            {
-                if (itemLabel != null)
-                {
-                    itemLabel.Visible = false;
-                }
-                RichTextLabel richItemLabel = CreateRichLabel(_itemFontSize, ItemCreamColor, 10f, -22f);
-                richItemLabel.Text = label;
-                item.AddChild(richItemLabel);
-            }
-            else if (itemLabel != null)
-            {
-                itemLabel.OffsetLeft = 10f;
-                itemLabel.OffsetRight = -22f;
-                itemLabel.HorizontalAlignment = HorizontalAlignment.Left;
-                itemLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-                itemLabel.ClipText = true;
-                itemLabel.AutoSizeEnabled = false;
-                itemLabel.AddThemeFontSizeOverride("font_size", _itemFontSize);
-                itemLabel.Text = label;
-            }
-            else
-            {
-                item.Text = label;
-            }
+            ConfigureItemLabel(item, itemLabel, label);
 
             Action captured = onSelected;
             item.Connect(
@@ -441,13 +540,282 @@ internal sealed class NativeDropdown
         RefreshContainerBounds();
     }
 
+    private (RichTextLabel? RichLabel, MegaLabel? PlainLabel) ConfigureItemLabel(
+        NDropdownItem item,
+        MegaLabel? itemLabel,
+        string initialText)
+    {
+        if (_useRichText)
+        {
+            if (itemLabel != null)
+            {
+                itemLabel.Visible = false;
+            }
+            RichTextLabel richItemLabel = CreateRichLabel(_itemFontSize, ItemCreamColor, 10f, -26f);
+            richItemLabel.Text = initialText;
+            item.AddChild(richItemLabel);
+            return (richItemLabel, null);
+        }
+
+        if (itemLabel != null)
+        {
+            itemLabel.OffsetLeft = 10f;
+            itemLabel.OffsetRight = -22f;
+            itemLabel.HorizontalAlignment = HorizontalAlignment.Left;
+            itemLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+            itemLabel.ClipText = true;
+            itemLabel.AutoSizeEnabled = false;
+            itemLabel.AddThemeFontSizeOverride("font_size", _itemFontSize);
+            itemLabel.Text = initialText;
+            return (null, itemLabel);
+        }
+
+        item.Text = initialText;
+        return (null, null);
+    }
+
+    private static void SetSlotLabel(VirtualSlot slot, string text)
+    {
+        if (slot.RichLabel != null)
+        {
+            slot.RichLabel.Text = text;
+        }
+        else if (slot.PlainLabel != null)
+        {
+            slot.PlainLabel.Text = text;
+        }
+        else
+        {
+            slot.Item.Text = text;
+        }
+    }
+
+    private void EnsureVirtualPool()
+    {
+        if (_virtualSlots.Count > 0)
+        {
+            return;
+        }
+
+        PackedScene? itemScene = LoadScene(DropdownItemScenePath);
+        if (itemScene == null)
+        {
+            Log.Error($"[RunHistoryPlus] Could not load native dropdown item scene at {DropdownItemScenePath}");
+            return;
+        }
+
+        _itemsContainer.AddThemeConstantOverride("separation", 0);
+
+        _topSpacer = new Control
+        {
+            Name = "VirtualTopSpacer",
+            CustomMinimumSize = new Vector2(_width, 0f),
+            Size = new Vector2(_width, 0f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _itemsContainer.AddChildSafely(_topSpacer);
+
+        int poolSize = Math.Max(8, (int)Math.Ceiling(_maxListHeight / _itemHeight) + 4);
+        for (int i = 0; i < poolSize; i++)
+        {
+            NDropdownItem item = itemScene.Instantiate<NDropdownItem>(PackedScene.GenEditState.Disabled);
+            item.CustomMinimumSize = new Vector2(_width, _itemHeight);
+            item.Size = new Vector2(_width, _itemHeight);
+            item.OffsetLeft = 0f;
+            item.OffsetTop = 0f;
+            item.OffsetRight = _width;
+            item.OffsetBottom = _itemHeight;
+            item.MouseFilter = Control.MouseFilterEnum.Pass;
+            item.Visible = false;
+            _itemsContainer.AddChildSafely(item);
+
+            MegaLabel? itemLabel = item.GetNodeOrNull<MegaLabel>("Label");
+            (RichTextLabel? richLabel, MegaLabel? plainLabel) = ConfigureItemLabel(item, itemLabel, string.Empty);
+
+            var slot = new VirtualSlot
+            {
+                Item = item,
+                RichLabel = richLabel,
+                PlainLabel = plainLabel,
+                BoundIndex = -1
+            };
+            _virtualSlots.Add(slot);
+
+            item.Connect(
+                NDropdownItem.SignalName.Selected,
+                Callable.From<NDropdownItem>(_ =>
+                {
+                    int selectedIndex = slot.BoundIndex;
+                    Close();
+                    if (selectedIndex >= 0)
+                    {
+                        _onVirtualItemSelected?.Invoke(selectedIndex);
+                    }
+                }));
+        }
+
+        _bottomSpacer = new Control
+        {
+            Name = "VirtualBottomSpacer",
+            CustomMinimumSize = new Vector2(_width, 0f),
+            Size = new Vector2(_width, 0f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _itemsContainer.AddChildSafely(_bottomSpacer);
+    }
+
+    private void BindVirtualWindow(int poolStart, bool forceRebind = false)
+    {
+        if (!forceRebind && poolStart == _poolStart)
+        {
+            return;
+        }
+
+        _poolStart = poolStart;
+        int activeSlots = Math.Min(_virtualSlots.Count, Math.Max(0, _virtualCount - poolStart));
+        float topHeight = poolStart * _itemHeight;
+        float bottomHeight = Math.Max(0f, (_virtualCount - poolStart - activeSlots) * _itemHeight);
+
+        if (_topSpacer != null && GodotObject.IsInstanceValid(_topSpacer))
+        {
+            _topSpacer.Visible = topHeight > 0.5f;
+            _topSpacer.CustomMinimumSize = new Vector2(_width, topHeight);
+            _topSpacer.Size = new Vector2(_width, topHeight);
+        }
+
+        if (_bottomSpacer != null && GodotObject.IsInstanceValid(_bottomSpacer))
+        {
+            _bottomSpacer.Visible = bottomHeight > 0.5f;
+            _bottomSpacer.CustomMinimumSize = new Vector2(_width, bottomHeight);
+            _bottomSpacer.Size = new Vector2(_width, bottomHeight);
+        }
+
+        for (int i = 0; i < _virtualSlots.Count; i++)
+        {
+            VirtualSlot slot = _virtualSlots[i];
+            if (i < activeSlots)
+            {
+                int index = poolStart + i;
+                bool indexChanged = slot.BoundIndex != index;
+                slot.BoundIndex = index;
+                slot.Item.Visible = true;
+                if (indexChanged)
+                {
+                    slot.Item.UnhoverSelection();
+                }
+
+                if (_virtualLabelProvider != null)
+                {
+                    SetSlotLabel(slot, _virtualLabelProvider(index));
+                }
+            }
+            else
+            {
+                slot.BoundIndex = -1;
+                slot.Item.Visible = false;
+            }
+        }
+    }
+
+    private void OnVirtualProcessFrame()
+    {
+        if (!_isOpen || !_isVirtualMode || !GodotObject.IsInstanceValid(_itemsContainer))
+        {
+            DisconnectProcessFrame();
+            return;
+        }
+
+        if (_virtualCount == 0 || _virtualSlots.Count == 0)
+        {
+            return;
+        }
+
+        float scrollY = Math.Max(0f, -_itemsContainer.Position.Y);
+        int firstVisible = Math.Clamp((int)Math.Floor(scrollY / _itemHeight), 0, Math.Max(0, _virtualCount - 1));
+        int maxPoolStart = Math.Max(0, _virtualCount - _virtualSlots.Count);
+        int targetPoolStart = Math.Clamp(firstVisible - 2, 0, maxPoolStart);
+
+        if (targetPoolStart != _poolStart)
+        {
+            BindVirtualWindow(targetPoolStart);
+        }
+
+        NotifyVisibleRangeIfChanged(force: false);
+    }
+
+    private void NotifyVisibleRangeIfChanged(bool force)
+    {
+        if (_onVisibleRangeChanged == null || _virtualCount == 0)
+        {
+            return;
+        }
+
+        float scrollY = GodotObject.IsInstanceValid(_itemsContainer) ? Math.Max(0f, -_itemsContainer.Position.Y) : 0f;
+        int firstVisible = Math.Clamp((int)Math.Floor(scrollY / _itemHeight), 0, _virtualCount - 1);
+        int visibleRows = Math.Max(1, (int)Math.Ceiling(_maxListHeight / _itemHeight));
+        int lastVisible = Math.Min(_virtualCount - 1, firstVisible + visibleRows - 1);
+
+        if (force || firstVisible != _lastVisibleFirst || lastVisible != _lastVisibleLast)
+        {
+            _lastVisibleFirst = firstVisible;
+            _lastVisibleLast = lastVisible;
+            _onVisibleRangeChanged(firstVisible, lastVisible);
+        }
+    }
+
+    private void ConnectProcessFrame()
+    {
+        if (_processFrameConnected || !GodotObject.IsInstanceValid(_root))
+        {
+            return;
+        }
+
+        SceneTree? tree = _root.GetTree();
+        if (tree == null)
+        {
+            return;
+        }
+
+        tree.ProcessFrame += OnVirtualProcessFrame;
+        _connectedTree = tree;
+        _processFrameConnected = true;
+    }
+
+    private void DisconnectProcessFrame()
+    {
+        if (!_processFrameConnected)
+        {
+            return;
+        }
+
+        if (_connectedTree != null && GodotObject.IsInstanceValid(_connectedTree))
+        {
+            _connectedTree.ProcessFrame -= OnVirtualProcessFrame;
+        }
+        _connectedTree = null;
+        _processFrameConnected = false;
+    }
+
     public void ClearItems()
     {
+        DisconnectProcessFrame();
         _itemCount = 0;
-        foreach (Node child in _itemsContainer.GetChildren())
+        _poolStart = -1;
+        _lastVisibleFirst = -1;
+        _lastVisibleLast = -1;
+        _virtualSlots.Clear();
+        _topSpacer = null;
+        _bottomSpacer = null;
+
+        if (GodotObject.IsInstanceValid(_itemsContainer))
         {
-            _itemsContainer.RemoveChildSafely(child);
-            child.QueueFreeSafely();
+            foreach (Node child in _itemsContainer.GetChildren())
+            {
+                _itemsContainer.RemoveChildSafely(child);
+                child.QueueFreeSafely();
+            }
         }
     }
 
@@ -459,7 +827,15 @@ internal sealed class NativeDropdown
         }
 
         Opened?.Invoke(this);
-        MaterializeLazyItems();
+
+        if (_isVirtualMode)
+        {
+            EnsureVirtualPool();
+        }
+        else
+        {
+            MaterializeLazyItems();
+        }
 
         // Bring this dropdown to the end of its parent so Godot GUI hit-testing prioritizes it
         // above sibling dropdowns (ZIndex alone only affects rendering, not mouse input order).
@@ -473,6 +849,13 @@ internal sealed class NativeDropdown
         _root.ZIndex = 120;
         _itemsContainer.Position = Vector2.Zero;
         TargetDragPosRef(_dropdownContainer) = Vector2.Zero;
+
+        if (_isVirtualMode)
+        {
+            _itemCount = _virtualCount;
+            BindVirtualWindow(0, forceRebind: true);
+        }
+
         _dismisser.Visible = true;
         _dropdownContainer.Visible = true;
         RefreshContainerBounds();
@@ -487,6 +870,12 @@ internal sealed class NativeDropdown
         {
             item.UnhoverSelection();
         }
+
+        if (_isVirtualMode)
+        {
+            ConnectProcessFrame();
+            NotifyVisibleRangeIfChanged(force: true);
+        }
     }
 
     public void Close()
@@ -496,11 +885,20 @@ internal sealed class NativeDropdown
             return;
         }
 
+        DisconnectProcessFrame();
         _isOpen = false;
+        _lastVisibleFirst = -1;
+        _lastVisibleLast = -1;
         _dismisser.Visible = false;
         _dropdownContainer.Visible = false;
         _root.ZIndex = 0;
         _highlight.Modulate = _isHovered ? HoverBgColor : RestBgColor;
+    }
+
+    public void Dispose()
+    {
+        Close();
+        ClearItems();
     }
 
     private void RefreshContainerBounds()

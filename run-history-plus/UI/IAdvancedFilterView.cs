@@ -18,4 +18,6 @@ internal interface IAdvancedFilterView
     void RefreshSelectionVisuals();
 
     void ClearHoverTips();
+
+    void DiscardUi();
 }

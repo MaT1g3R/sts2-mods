@@ -104,6 +104,26 @@ public sealed class RunFilterState
         SortBy = SortField.Date;
         SortDirection = SortDirection.Descending;
     }
+
+    public RunFilterState Clone()
+    {
+        var copy = new RunFilterState
+        {
+            Outcome = Outcome,
+            CharacterId = CharacterId,
+            GameType = GameType,
+            RelicMatchMode = RelicMatchMode,
+            MinPlayerCount = MinPlayerCount,
+            MaxPlayerCount = MaxPlayerCount,
+            SortBy = SortBy,
+            SortDirection = SortDirection
+        };
+        foreach (string relicId in RequiredRelicIds)
+        {
+            copy.RequiredRelicIds.Add(relicId);
+        }
+        return copy;
+    }
 }
 
 public sealed record RunSummary(

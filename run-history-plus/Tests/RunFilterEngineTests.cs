@@ -403,4 +403,108 @@ public class RunFilterEngineTests
     {
         Assert.Equal(expected, RunFilterEngine.FormatPlayerCountRange(min, max));
     }
+
+    [Fact]
+    public void FastParser_HandlesReorderedKeysUnknownFieldsAndLocalPlayerFirst()
+    {
+        const string json = """
+        {
+          "schema_version": 12,
+          "extra_blob": { "nested": [1, 2, { "deep": true }] },
+          "map_point_history": [
+            [{ "rooms": [{}] }, { "rooms": [{}] }],
+            [{ "rooms": [{}] }]
+          ],
+          "players": [
+            {
+              "deck": [{ "id": "A" }, { "id": "B" }],
+              "relics": [{ "floor_added_to_deck": 1, "id": "RELIC.ANCHOR" }],
+              "character": "CHARACTER.SILENT",
+              "badges": [{}, {}],
+              "id": 42
+            },
+            {
+              "id": 99,
+              "character": "CHARACTER.DEFECT",
+              "badges": [{}],
+              "relics": [{ "id": "RELIC.LANTERN" }],
+              "deck": [{}]
+            }
+          ],
+          "game_mode": 2,
+          "win": false,
+          "was_abandoned": false,
+          "ascension": 15,
+          "run_time": 987.25,
+          "start_time": 1700001234,
+          "seed": "XYZ"
+        }
+        """;
+
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SILENT"] = "The Silent",
+            ["DEFECT"] = "The Defect"
+        };
+
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        Assert.True(FastRunSummaryParser.TryReadSchemaVersion(bytes, out int schemaVersion));
+        Assert.Equal(12, schemaVersion);
+
+        RunSummary summary = FastRunSummaryParser.Parse("1700001234.run", bytes, 42, names);
+        Assert.True(summary.LoadSucceeded);
+        Assert.Equal(1700001234, summary.StartTime);
+        Assert.Equal(987.25f, summary.RunTime);
+        Assert.Equal(15, summary.Ascension);
+        Assert.Equal(RunGameType.Daily, summary.GameType);
+        Assert.False(summary.Win);
+        Assert.Equal("SILENT", summary.PrimaryCharacterId);
+        Assert.Equal("The Silent", summary.PrimaryCharacterName);
+        Assert.Equal(2, summary.PlayerCount);
+        Assert.Equal(2, summary.BadgeCount);
+        Assert.Equal(1, summary.RelicCount);
+        Assert.Equal(2, summary.CardCount);
+        Assert.Equal(3, summary.FloorCount);
+        Assert.Contains("ANCHOR", summary.PlayerRelicIds);
+        Assert.DoesNotContain("LANTERN", summary.PlayerRelicIds);
+    }
+
+    [Fact]
+    public void FastParser_CorruptJson_ReturnsUnreadableAndSchemaCheckFails()
+    {
+        byte[] corrupt = System.Text.Encoding.UTF8.GetBytes("{ \"schema_version\": ");
+        Assert.False(FastRunSummaryParser.TryReadSchemaVersion(corrupt, out _));
+
+        RunSummary summary = FastRunSummaryParser.Parse("corrupt.run", corrupt, 42, new Dictionary<string, string>());
+        Assert.False(summary.LoadSucceeded);
+        Assert.Equal("corrupt.run", summary.FileName);
+    }
+
+    [Fact]
+    public void FastParser_LegacyStringCustomGameMode_ParsesAsCustom()
+    {
+        const string json = """
+        {
+          "schema_version": 10,
+          "start_time": 1700000555,
+          "run_time": 420.0,
+          "ascension": 0,
+          "win": true,
+          "game_mode": "custom",
+          "players": [
+            { "id": 1, "character": "CHARACTER.IRONCLAD", "badges": [], "relics": [], "deck": [] }
+          ],
+          "map_point_history": []
+        }
+        """;
+
+        RunSummary summary = FastRunSummaryParser.Parse(
+            "1700000555.run",
+            json,
+            1,
+            new Dictionary<string, string> { ["IRONCLAD"] = "The Ironclad" });
+
+        Assert.True(summary.LoadSucceeded);
+        Assert.Equal(RunGameType.Custom, summary.GameType);
+    }
 }

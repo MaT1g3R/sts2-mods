@@ -4,6 +4,7 @@ Individual and combined in-game benchmarks of every performance optimisation in 
 
 - **Raw benchmark dataset**: [`raw/2026-12-02-sts2-v0.114.0-results.json`](raw/2026-12-02-sts2-v0.114.0-results.json) (27 scenarios, every trial and per-flip sample, sub-phase timings, and per-optimisation invocation counters)
 - **Editable Excalidraw diagram sources**: [`diagrams/`](diagrams/) (`.excalidraw` + rendered `.svg`)
+- **New to performance terms?** Jump to the [Glossary for Non-Technical Readers](#glossary-for-non-technical-readers) at the bottom.
 
 ---
 
@@ -137,3 +138,48 @@ Runs 0–4 in `profile1` are older schema versions (`v10` / `v11`) requiring seq
 4. **Async Open + Filename Index + Skeleton removes the click hitch completely**: main-thread blocking on click falls from **187.4 ms → 0.76–1.52 ms (>120×)** while shaving **1.34 ms** off total Open-to-Rendered wall-clock time on top of the ellipsis fix.
 5. **Direct UTF-8 JSON Loader, Fast `CanBeShown()`, Single-pass `Reload()`, and Dummy `Player` Cache** provide clean, compounding savings (`LoadHistory` **3.1×** faster on v12 and **1.7×** faster on migrated v10/v11 runs; `CanBeShown()` **6.5×** faster on 887 runs).
 6. **Run History Plus UI overhead is negligible**: comparing `09` (all perf fixes without RHP's filter bar: **3.36 ms** switch) against `10` (full shipped mod: **3.88 ms** switch) shows the entire filter bar and virtualised Run Selector dropdown add only **~0.52 ms** per flip.
+
+---
+
+## Glossary for Non-Technical Readers
+
+Plain-English explanations for the technical terms used in this report and its diagrams.
+
+### Measurements & Statistics
+
+- **ms (Millisecond)**: One thousandth of a second. At 60 frames per second (fps), one frame lasts **16.7 ms** — so a 197 ms wait freezes the game for roughly 12 frames, whereas 3.9 ms completes well within a single frame.
+- **Baseline (Vanilla)**: The unmodified game running with no mods or performance fixes active, used as the "before" reference point.
+- **Median vs. Mean**: The **median** is the middle value when all measurements are sorted (half were faster, half were slower), so one unusual spike does not skew the result. The **mean** is the standard arithmetic average of every measurement.
+- **p95 (95th Percentile)**: The speed that 95% of trials beat — a way of measuring occasional "worst-case" hiccups rather than just the typical case.
+- **Wall-Clock Time**: Real-world elapsed time from start to finish (as measured by a physical stopwatch), including waiting for background work and waiting for the screen to finish drawing.
+- **Cold vs. Warm**: A **cold** measurement is the very first time something runs in a game session, before one-time setup or caches are populated. A **warm** measurement is any subsequent run after that initial setup has already happened.
+- **Noise Floor**: A single huge bottleneck that drowns out smaller optimisations, making them hard to measure accurately until the large bottleneck is fixed first.
+- **Micro-Benchmark**: A focused timing test that measures one small function in isolation rather than the entire screen.
+
+### Game Rendering & UI (Godot)
+
+- **Main Thread / Click-Frame Stall**: The game's primary worker lane that handles clicks, runs UI logic, and draws each frame. When heavy work runs on the main thread ("blocking" or "stalling"), the screen freezes until that work finishes.
+- **Synchronous vs. Asynchronous (Async)**: **Synchronous** work forces the game to pause and wait until a task completes before drawing the next frame. **Asynchronous** work kicks off slow tasks (such as reading save files from disk) in the background so the game stays responsive while they finish.
+- **Skeleton (Layout Skeleton)**: A lightweight empty layout of the Run History screen shown immediately on click while the first run loads in the background, eliminating any visible freeze.
+- **UI Node & Instantiation**: In Godot (the engine powering Slay the Spire 2), every visible interface element — a card row, relic icon, or text label — is a **node**. **Instantiation** means building brand-new nodes from scratch, which is relatively slow when repeated dozens of times per run switch.
+- **UI Node Pooling (Pool Reuse / Pool Growth)**: Instead of destroying every card, relic, and floor icon when leaving a run and building new ones for the next run, **pooling** keeps finished nodes in a reusable tray and simply updates their text and icons. **Pool growth** only occurs when a run has more items than any previous run seen in that session, creating a few extra nodes once.
+- **Virtualised Dropdown**: A scrollable list that only creates visual rows for the handful of runs currently visible on screen (recycling them as you scroll), rather than creating 887 rows all at once.
+- **`ENTER_TREE` / `_Ready()` / `FramePostDraw`**: Internal milestones in Godot's frame lifecycle. `ENTER_TREE` fires the instant a UI element is added to the screen; `_Ready()` runs slightly afterwards once the element is set up; `FramePostDraw` signals that the graphics card has finished drawing that frame.
+- **Vulkan / Forward+ / VSync**: Graphics terms describing the test setup. **Vulkan** is the graphics interface talking to the GPU, **Forward+** is Godot's rendering mode, and turning **VSync off** removes the monitor refresh-rate waiting cap so raw timing differences are not rounded to display refresh intervals.
+
+### Save Files, Data & Caching
+
+- **JSON, UTF-8 & Deserialisation**: Each `.run` history file is stored as **JSON** (structured text) encoded in **UTF-8** (the standard text format). **Deserialisation** is reading that file from disk and turning the text back into in-game objects (cards, relics, floors). Reading UTF-8 bytes directly skips an unnecessary extra text-conversion step.
+- **Schema & Schema Migration (`v10`/`v11` → `v12`)**: A **schema** is the versioned structure of a save file. When game updates change the format, older runs (such as v10 or v11) must be converted step-by-step (**migrated**) to the current format (v12) before they can be shown.
+- **Sliding-Window Chunk Cache & Prefetching**: A **cache** holds recently loaded runs in fast memory so they do not need to be read from disk again. A **sliding-window chunk cache** automatically loads a small neighbourhood of nearby runs (for example, 16 runs around the one you are viewing) in the background (**prefetching**) and shifts that window as you browse — making Next/Prev clicks nearly instant without loading all 887 runs into memory at once.
+- **Filename Index**: A lightweight list of just the `.run` filenames sorted newest-first, built quickly without opening and parsing every run file up front.
+- **Short-Circuiting**: Stopping a search the moment the answer is known — for example, checking whether *any* `.run` file exists by stopping on the very first match instead of scanning and counting all 1,667 files in the folder.
+
+### The Linux Font Bug & Modding Terms
+
+- **Fontconfig & Fallback Scan (`U+22EF` vs. `U+2026`)**: **Fontconfig** is the system library Linux uses to locate fonts. Every text symbol has a Unicode ID: vanilla Slay the Spire 2's deck card labels used a rare midline ellipsis (`U+22EF`, `⋯`) missing from the game's bundled font, forcing Linux Fontconfig to search system fonts across the computer (**fallback scan**) for every single card. Switching to the standard ellipsis (`U+2026`, `…`) eliminates that scan completely.
+- **Pre-sizing & Placeholder Text**: Setting a text label to its real size (`196×50`) and clearing dummy designer text *before* adding it to the screen, so the engine does not waste time laying out throwaway text only to discard that work immediately afterwards.
+- **Single-Pass Reload & Theme Override**: Updating a card row's text, colour, and layout in one combined pass instead of triggering multiple redundant text re-measurements and redraws. A **theme override** is Godot's way of changing a label's colour (for example, green for upgraded cards or default white for normal cards) on top of its base style.
+- **Session Dummy `Player` & `UnlockState` Cache**: When displaying cards in Run History, the game needs a temporary placeholder player object and unlock list to render card descriptions properly; caching one copy per session avoids rebuilding them from scratch on every run switch.
+- **Harmony Patches**: **Harmony** is the library mods use to safely hook into or replace specific game methods while the game is running, without modifying the game's original files on disk.
+- **JIT Warmup & GC (`GC.Collect()`)**: **JIT (Just-In-Time compilation)** translates C# code into fast machine instructions the first time a method runs; running a warmup prevents benchmarks from accidentally measuring that one-time step. **GC (Garbage Collection)** is .NET's automatic memory cleanup; running it between trials keeps background cleanup from randomly distorting an individual trial.

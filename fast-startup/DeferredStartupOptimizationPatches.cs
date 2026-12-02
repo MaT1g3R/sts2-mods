@@ -97,6 +97,7 @@ internal static class DeferredStartupOptimizationPatches
         OneTimeInitialization.ExecuteDeferred();
         await PreloadManager.LoadCommonAndMainMenuAssets();
         NGame.LogResourceStats("main menu loaded (complete)");
+        SentryOverrideConfigWriter.ScheduleIfNeeded();
     }
 
     private static void RunPrewarmJitBackground()

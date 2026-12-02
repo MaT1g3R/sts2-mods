@@ -1,0 +1,19 @@
+Significantly reduces Slay the Spire 2 startup time from launch to a visible, clickable main menu.
+
+Optimisations:
+[list]
+[*] [b]Two-phase Steam Cloud save sync[/b]: syncs only critical save files up front with a fast stat and 64-byte header check instead of reading every run history file on startup; defers run history syncing into small frame-budgeted slices after the main menu loads (saves ~1.1 s on large save histories)
+[*] [b]Metadata-based ModelIdSerializationCache initialisation[/b]: scans raw assembly metadata in memory to reflect only the ~52 types with saved properties instead of all ~1,864 models, producing the exact same serialisation hash (~485 ms saved)
+[*] [b]Eliminates the post-menu main-thread freeze[/b]: yields a frame so the main menu renders immediately, loads remaining texture atlases across frame-budgeted slices, and moves JIT prewarming onto a background thread (~500 ms saved on time-to-interactive)
+[*] [b]Early threaded MainMenuEssentials preloading[/b]: kicks off Godot background loading for main-menu scenes and shaders right after essential atlases so they load in parallel with C# initialisation (~350 ms saved)
+[*] [b]Instant main-menu reveal[/b]: removes the 2-second black cubic fade-in on the main menu so buttons are visible and keyboard/controller input is active on frame 1 (leaves all run, room, and logo transitions untouched)
+[*] [b]Automatic override.cfg creation to disable Sentry[/b]: on a background thread after startup finishes, creates [code]override.cfg[/code] next to the game executable with an empty Sentry DSN and [code]auto_init=false[/code] if no [code]override.cfg[/code] already exists, skipping ~560 ms of Sentry subprocess initialisation on subsequent launches (never modifies or overwrites an existing [code]override.cfg[/code])
+[/list]
+
+Measured on a modded Steam install with 1,431 cloud save files (with Skip Intro Logo enabled): reduced time to a clickable main menu from [b]~7.5–8.0 s[/b] down to [b]~3.1 s[/b] (~2.5x faster).
+
+Compatibility:
+[list]
+[*] Does not affect gameplay ([code]affects_gameplay: false[/code])
+[*] Works in multiplayer even if other players do not have it installed
+[/list]

@@ -95,11 +95,13 @@ internal static class HotReloadHost
     }
 
     /// <summary>
-    /// Runs once NGame._Ready fires (after ModManager.Initialize has finished iterating _mods)
-    /// so dev mods can be safely added to ModManager._mods and ModSettings for the Installed Mods UI.
+    /// Runs once ModManager.Initialize has finished iterating _mods (typically via
+    /// OneTimeInitialization.ExecuteEssential Postfix, with NGame._Ready and NModdingScreen._Ready
+    /// as fallbacks) so dev mods can be safely added to ModManager._mods and ModSettings.
     /// </summary>
     public static void OnGameReady()
     {
+        bool firstCall = !_gameReady;
         _gameReady = true;
         if (string.IsNullOrEmpty(_devModsRoot) || !Directory.Exists(_devModsRoot))
         {
@@ -115,6 +117,11 @@ internal static class HotReloadHost
             }
 
             SyncModManagerEntry(modId, dir);
+        }
+
+        if (firstCall)
+        {
+            Log.Info($"[HotReload] Registered {RegisteredUiMods.Count} dev mod(s) with ModManager.");
         }
     }
 

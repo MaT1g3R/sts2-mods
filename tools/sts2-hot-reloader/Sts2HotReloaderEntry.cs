@@ -1,5 +1,6 @@
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes;
@@ -29,18 +30,28 @@ public static class Sts2HotReloaderEntry
     }
 }
 
-[HarmonyPatch(typeof(NGame), nameof(NGame._Ready))]
-internal static class HotReloadGameReadyPatch
+internal static class HotReloadGameLifecycle
 {
     private const string TimerNodeName = "Sts2HotReloaderPollTimer";
 
-    public static void Postfix(NGame __instance)
+    public static void EnsureAttachedToGame(NGame? game)
     {
         try
         {
+            if (ModManager.State != ModManagerState.Initialized)
+            {
+                return;
+            }
+
             HotReloadHost.OnGameReady();
 
-            if (__instance.GetNodeOrNull<Godot.Timer>(TimerNodeName) != null)
+            NGame? target = game ?? NGame.Instance;
+            if (target == null || !GodotObject.IsInstanceValid(target))
+            {
+                return;
+            }
+
+            if (target.GetNodeOrNull<Godot.Timer>(TimerNodeName) != null)
             {
                 return;
             }
@@ -53,12 +64,43 @@ internal static class HotReloadGameReadyPatch
                 Autostart = true
             };
             pollTimer.Timeout += HotReloadHost.PollAndDrainOnMainThread;
-            __instance.AddChild(pollTimer);
+            target.AddChild(pollTimer);
+            Log.Info("[HotReload] Attached main-thread poll timer to NGame.");
         }
         catch (Exception ex)
         {
-            Log.Error($"[HotReload] Failed to attach main-thread poll timer: {ex}");
+            Log.Error($"[HotReload] Failed to attach hot-reload lifecycle to NGame: {ex}");
         }
+    }
+}
+
+// NGame._Ready normally runs before async ModManager.Initialize completes; hook ExecuteEssential
+// (which runs right after ModManager.Initialize finishes) plus NGame._Ready and NModdingScreen._Ready
+// so dev-mod ModManager registration and the main-thread poll timer always attach reliably.
+[HarmonyPatch(typeof(OneTimeInitialization), nameof(OneTimeInitialization.ExecuteEssential))]
+internal static class HotReloadEssentialInitPatch
+{
+    public static void Postfix()
+    {
+        HotReloadGameLifecycle.EnsureAttachedToGame(NGame.Instance);
+    }
+}
+
+[HarmonyPatch(typeof(NGame), nameof(NGame._Ready))]
+internal static class HotReloadGameReadyPatch
+{
+    public static void Postfix(NGame __instance)
+    {
+        HotReloadGameLifecycle.EnsureAttachedToGame(__instance);
+    }
+}
+
+[HarmonyPatch(typeof(NModdingScreen), nameof(NModdingScreen._Ready))]
+internal static class HotReloadModdingScreenReadyPatch
+{
+    public static void Prefix()
+    {
+        HotReloadGameLifecycle.EnsureAttachedToGame(NGame.Instance);
     }
 }
 

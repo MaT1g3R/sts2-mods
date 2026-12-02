@@ -5,7 +5,7 @@ Monorepo for Slay the Spire 2 mods:
 - [`run-history-plus/`](./run-history-plus) — Run History Plus (`RunHistoryPlus`): filtering (outcome, character, game type, player count `1–4+`, relics), sorting, run selector, and click-to-copy seed
 - [`run-resumer/`](./run-resumer) — Run Resumer (`RunResumer`): compact per-floor snapshots, right-click floor replay, `.zip` run export/import, and per-profile disk space management in Mod Settings
 - [`sts2-calculator/`](./sts2-calculator) — In-game Calculator (`Sts2Calculator`)
-- [`sts2-no-sentry/`](./sts2-no-sentry) — Disable Sentry / Godot GDExtension shutdown workaround (`NoSentry`)
+- [`fast-startup/`](./fast-startup) — Fast Startup (`FastStartup`): two-phase cloud save sync, metadata-based `ModelIdSerializationCache` init, deferred atlas/JIT prewarming, and early main-menu preloading
 
 Developer tooling (excluded from auto-detected publishable mods):
 

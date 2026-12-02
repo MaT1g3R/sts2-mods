@@ -12,7 +12,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Calculator", "sts2-calc
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Sts2Calculator.Tests", "sts2-calculator\Tests\Sts2Calculator.Tests.csproj", "{A1B2C3D4-2222-4000-8000-000000000002}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NoSentry", "sts2-no-sentry\NoSentry.csproj", "{A1B2C3D4-3333-4000-8000-000000000001}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastStartup", "fast-startup\FastStartup.csproj", "{A1B2C3D4-3333-4000-8000-000000000001}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RunHistoryPlus", "run-history-plus\RunHistoryPlus.csproj", "{A1B2C3D4-4444-4000-8000-000000000001}"
 EndProject

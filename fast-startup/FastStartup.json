@@ -1,0 +1,12 @@
+{
+  "id": "FastStartup",
+  "name": "Fast Startup",
+  "author": "vmService",
+  "description": "Optimises Slay the Spire 2 startup time (two-phase cloud save sync, metadata-based model cache init, deferred atlas/JIT prewarming, and early main-menu preloading).",
+  "version": "1.0.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false,
+  "min_game_version": "v0.114.0"
+}

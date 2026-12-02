@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
-    <AssemblyName>NoSentry</AssemblyName>
-    <RootNamespace>NoSentry</RootNamespace>
-    <Version>1.0.1</Version>
+    <AssemblyName>FastStartup</AssemblyName>
+    <RootNamespace>FastStartup</RootNamespace>
+    <Version>1.0.0</Version>
     <Nullable>enable</Nullable>
     <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Override with -p:Sts2GameDir=... or the STS2_GAME_DIR environment variable. -->
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">$(STS2_GAME_DIR)</Sts2GameDir>
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">$(HOME)/.steam/steam/steamapps/common/Slay the Spire 2</Sts2GameDir>
@@ -25,12 +26,12 @@
       <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="Sentry">
-      <HintPath>$(Sts2DataDir)/Sentry.dll</HintPath>
+    <Reference Include="Steamworks.NET">
+      <HintPath>$(Sts2DataDir)/Steamworks.NET.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="Sentry.Godot">
-      <HintPath>$(Sts2DataDir)/Sentry.Godot.dll</HintPath>
+    <Reference Include="System.IO.Hashing">
+      <HintPath>$(Sts2DataDir)/System.IO.Hashing.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

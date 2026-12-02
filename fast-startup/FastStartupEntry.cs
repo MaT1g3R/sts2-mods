@@ -27,6 +27,7 @@ public static class FastStartupEntry
         CloudSyncOptimizationPatches.Reset();
         ModelCacheOptimizationPatches.Reset();
         MainMenuPreloadOptimizationPatches.Reset();
+        MainMenuFadeOptimizationPatches.Reset();
         SentryOverrideConfigWriter.Reset();
         _harmony?.UnpatchAll(HarmonyId);
         _harmony = null;

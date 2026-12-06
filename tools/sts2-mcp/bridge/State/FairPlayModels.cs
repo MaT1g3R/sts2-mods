@@ -315,6 +315,7 @@ public sealed record ShopItemSnapshot(
     [property: JsonPropertyName("is_stocked")] bool IsStocked,
     [property: JsonPropertyName("can_afford")] bool CanAfford,
     [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("description")] string? Description,
     [property: JsonPropertyName("model_id")] string? ModelId,
     [property: JsonPropertyName("card")] CardSnapshot? Card,
     [property: JsonPropertyName("relic")] RelicSnapshot? Relic,

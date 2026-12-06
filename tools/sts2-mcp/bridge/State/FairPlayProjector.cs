@@ -1131,6 +1131,7 @@ public static class FairPlayProjector
                 IsStocked: entry.IsStocked,
                 CanAfford: entry.EnoughGold,
                 Title: entry.Model != null ? SafeLocText(entry.Model.Title) : "Sold",
+                Description: entry.Model != null ? SafeLocText(entry.Model.DynamicDescription) : null,
                 ModelId: entry.Model?.Id.ToString(),
                 Card: null,
                 Relic: entry.Model != null ? ProjectRelic(entry.Model) : null,
@@ -1145,6 +1146,7 @@ public static class FairPlayProjector
                 IsStocked: entry.IsStocked,
                 CanAfford: entry.EnoughGold,
                 Title: entry.Model != null ? SafeLocText(entry.Model.Title) : "Sold",
+                Description: entry.Model != null ? SafeLocText(entry.Model.DynamicDescription) : null,
                 ModelId: entry.Model?.Id.ToString(),
                 Card: null,
                 Relic: null,
@@ -1161,6 +1163,7 @@ public static class FairPlayProjector
                 IsStocked: inv.CardRemovalEntry.IsStocked,
                 CanAfford: inv.CardRemovalEntry.EnoughGold,
                 Title: "Card Removal Service",
+                Description: null,
                 ModelId: null,
                 Card: null,
                 Relic: null,
@@ -1168,13 +1171,21 @@ public static class FairPlayProjector
         }
         foreach (BlitzMerchantEntry entry in inv.BlitzEntries)
         {
+            string entryTypeName = entry.GetType().Name;
+            string title = SafeLocText(entry.Title);
+            if (string.IsNullOrEmpty(title))
+            {
+                title = entryTypeName;
+            }
+
             items.Add(new ShopItemSnapshot(
                 SlotIndex: slotIdx++,
-                Category: $"blitz:{entry.GetType().Name}",
+                Category: $"blitz:{entryTypeName}",
                 Cost: entry.Cost,
                 IsStocked: entry.IsStocked,
                 CanAfford: entry.EnoughGold,
-                Title: entry.GetType().Name,
+                Title: title,
+                Description: SafeLocText(entry.Description),
                 ModelId: null,
                 Card: null,
                 Relic: null,
@@ -1210,6 +1221,7 @@ public static class FairPlayProjector
             IsStocked: entry.IsStocked,
             CanAfford: entry.EnoughGold,
             Title: card != null ? SafeString(() => card.Title) : "Sold",
+            Description: null,
             ModelId: card?.Id.ToString(),
             Card: card != null ? ProjectCard(card, slotIdx, PileType.None, null) : null,
             Relic: null,

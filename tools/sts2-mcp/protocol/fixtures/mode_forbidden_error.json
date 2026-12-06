@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "error": {
+    "code": -32002,
+    "message": "ERR_MODE_FORBIDDEN: Method 'verify/shutdown' is forbidden while bridge is running in 'play' mode."
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "protocol_version": "0.1.0",
+  "framing": "ndjson",
+  "modes": ["play", "verify"],
+  "default_mode": "play",
+  "verify_profile_id": 3,
+  "ports": {
+    "tcp_default": 49100,
+    "http_default": 49101,
+    "avoid": [49000, 33771]
+  },
+  "uds": {
+    "dir_name": "sts2-mcp",
+    "socket_pattern": "bridge-<pid>.sock",
+    "current_socket": "current.sock",
+    "token_pattern": "token-<pid>",
+    "current_token": "current.token",
+    "file_mode": "0600"
+  },
+  "auth": {
+    "method": "system/auth",
+    "per_launch_token": true,
+    "token_bytes": 32
+  },
+  "error_codes": {
+    "PARSE_ERROR": -32700,
+    "INVALID_REQUEST": -32600,
+    "METHOD_NOT_FOUND": -32601,
+    "INVALID_PARAMS": -32602,
+    "INTERNAL_ERROR": -32603,
+    "ERR_UNAUTHORIZED": -32001,
+    "ERR_MODE_FORBIDDEN": -32002,
+    "ERR_WRONG_PROFILE": -32003,
+    "ERR_NOT_READY": -32004,
+    "ERR_TIMEOUT": -32005,
+    "ERR_SHUTDOWN": -32006
+  },
+  "methods": {
+    "system/auth": {
+      "modes": ["play", "verify"],
+      "requires_auth": false,
+      "requires_profile_3": false
+    },
+    "system/status": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "verify/shutdown": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    }
+  }
+}

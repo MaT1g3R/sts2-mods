@@ -35,7 +35,9 @@ STEAM_UPLOAD_TARGETS  := $(addprefix steam-upload-,$(MODS))
         hot-disable hot-disable-all $(HOT_DISABLE_TARGETS) \
         steam-prepare $(STEAM_PREPARE_TARGETS) \
         steam-upload $(STEAM_UPLOAD_TARGETS) \
-        bump bump-all
+        bump bump-all \
+        mcp-build mcp-build-server mcp-test mcp-install mcp-hot-deploy \
+        mcp-run mcp-play mcp-verify mcp-run-play mcp-run-verify
 
 define REQUIRE_MOD
 	@if [ -z "$(MOD)" ]; then \
@@ -85,6 +87,13 @@ help:
 	@echo "  bump-all BUMP=<spec>      Bump SemVer version for all detected mods"
 	@echo "  versions                  Show current versions of all detected mods"
 	@echo "  list                      Print auto-detected mod names"
+	@echo "  mcp-build                 Build Sts2McpBridge (.NET 9), tests, and sts2-mcp (Go)"
+	@echo "  mcp-test                  Run C# bridge/reflection tests and Go server tests"
+	@echo "  mcp-install               Deploy Sts2McpBridge to mods/ and install sts2-mcp binary"
+	@echo "  mcp-hot-deploy            Hot-deploy Sts2McpBridge to Sts2DevTools/dev-mods/"
+	@echo "  mcp-play                  Run sts2-mcp in fair-play HTTP mode (alias: mcp-run-play, default 127.0.0.1:49101)"
+	@echo "  mcp-verify                Run sts2-mcp in Profile-3 verify HTTP mode (alias: mcp-run-verify, default 127.0.0.1:49102)"
+	@echo "  mcp-run                   Run sts2-mcp using MCP_MODE=$(MCP_MODE) (play|verify)"
 	@echo ""
 	@echo "Variables:"
 	@echo "  CONFIGURATION=$(CONFIGURATION)  Build configuration (Release or Debug)"
@@ -92,6 +101,9 @@ help:
 	@echo "  BUMP=...               SemVer bump kind (major|minor|patch|pre*|prerelease) or explicit X.Y.Z"
 	@echo "  NOTE=...               Optional Steam Workshop changeNote for bump targets"
 	@echo "  DRY_RUN=1              Preview version bump without modifying files"
+	@echo "  MCP_MODE=$(MCP_MODE)         Mode for make mcp-run (play or verify)"
+	@echo "  MCP_HTTP_ADDR=...      Override HTTP listen addr (defaults: play=127.0.0.1:49101, verify=127.0.0.1:49102)"
+	@echo "  MCP_STDIO=1            Use stdio transport instead of HTTP for mcp-play/mcp-verify/mcp-run"
 
 list:
 	@for m in $(MODS); do echo "$$m"; done
@@ -249,3 +261,68 @@ bump-all:
 		exit 1; \
 	fi; \
 	python3 scripts/bump-version.py $(BUMP_EXTRA_ARGS) "$(BUMP)" --all
+
+# ------------------------------------------------------------------------------
+# 6. STS2 MCP Server & Bridge (tools/sts2-mcp — excluded from MODS auto-detect)
+# ------------------------------------------------------------------------------
+MCP_DIR              := tools/sts2-mcp
+MCP_BRIDGE_PROJ      := $(MCP_DIR)/bridge/Sts2McpBridge.csproj
+MCP_TESTS_PROJ       := $(MCP_DIR)/bridge-tests/Sts2McpBridge.Tests.csproj
+MCP_SERVER_DIR       := $(MCP_DIR)/server
+MCP_BIN              := $(MCP_SERVER_DIR)/bin/sts2-mcp
+MCP_INSTALL_BIN      ?= $(HOME)/.local/bin/sts2-mcp
+MCP_MODE             ?= play
+MCP_HTTP_ADDR        ?=
+MCP_PLAY_HTTP_ADDR   ?= 127.0.0.1:49101
+MCP_VERIFY_HTTP_ADDR ?= 127.0.0.1:49102
+MCP_STDIO            ?= 0
+MCP_ARGS             ?=
+
+MCP_PLAY_TRANSPORT_ARGS   := $(if $(filter 1 true yes,$(MCP_STDIO)),,--http "$(or $(MCP_HTTP_ADDR),$(MCP_PLAY_HTTP_ADDR))")
+MCP_VERIFY_TRANSPORT_ARGS := $(if $(filter 1 true yes,$(MCP_STDIO)),,--http "$(or $(MCP_HTTP_ADDR),$(MCP_VERIFY_HTTP_ADDR))")
+
+mcp-build-server:
+	@echo "==> Building sts2-mcp Go server..."
+	@mkdir -p "$(MCP_SERVER_DIR)/bin"
+	@cd "$(MCP_SERVER_DIR)" && go build -o bin/sts2-mcp ./cmd/sts2-mcp
+
+mcp-build: mcp-build-server
+	@echo "==> Building Sts2McpBridge ($(CONFIGURATION))..."
+	@dotnet build "$(MCP_BRIDGE_PROJ)" -c "$(CONFIGURATION)" -p:DeployToMods=false $(DOTNET_GAME_DIR_ARG)
+	@echo "==> Building Sts2McpBridge.Tests ($(CONFIGURATION))..."
+	@dotnet build "$(MCP_TESTS_PROJ)" -c "$(CONFIGURATION)" -p:DeployToMods=false $(DOTNET_GAME_DIR_ARG)
+
+mcp-test:
+	@echo "==> Running Sts2McpBridge.Tests ($(CONFIGURATION))..."
+	@dotnet test "$(MCP_TESTS_PROJ)" -c "$(CONFIGURATION)" -p:DeployToMods=false $(DOTNET_GAME_DIR_ARG)
+	@echo "==> Running sts2-mcp Go tests..."
+	@cd "$(MCP_SERVER_DIR)" && go test -count=1 ./...
+
+mcp-install: mcp-build
+	@echo "==> Deploying Sts2McpBridge to local STS2 mods directory..."
+	@sh scripts/hot-deploy.sh "$(MCP_DIR)/bridge" "$(CONFIGURATION)" --disable >/dev/null 2>&1 || true
+	@dotnet build "$(MCP_BRIDGE_PROJ)" -c "$(CONFIGURATION)" -p:DeployToMods=true --no-restore $(DOTNET_GAME_DIR_ARG)
+	@echo "==> Installing sts2-mcp binary to $(MCP_INSTALL_BIN)..."
+	@mkdir -p "$(dir $(MCP_INSTALL_BIN))"
+	@cp "$(MCP_BIN)" "$(MCP_INSTALL_BIN).tmp"
+	@chmod 755 "$(MCP_INSTALL_BIN).tmp"
+	@mv "$(MCP_INSTALL_BIN).tmp" "$(MCP_INSTALL_BIN)"
+
+mcp-hot-deploy:
+	@sh scripts/hot-deploy.sh "$(MCP_DIR)/bridge" "$(CONFIGURATION)"
+
+mcp-play: mcp-run-play
+
+mcp-verify: mcp-run-verify
+
+mcp-run:
+	@case "$(MCP_MODE)" in \
+		play|verify) $(MAKE) --no-print-directory mcp-run-$(MCP_MODE) ;; \
+		*) echo "Error: MCP_MODE must be 'play' or 'verify' (got '$(MCP_MODE)')." >&2; exit 1 ;; \
+	esac
+
+mcp-run-play: mcp-build-server
+	@"$(MCP_BIN)" --mode play $(MCP_PLAY_TRANSPORT_ARGS) $(MCP_ARGS)
+
+mcp-run-verify: mcp-build-server
+	@"$(MCP_BIN)" --mode verify $(MCP_VERIFY_TRANSPORT_ARGS) $(MCP_ARGS)

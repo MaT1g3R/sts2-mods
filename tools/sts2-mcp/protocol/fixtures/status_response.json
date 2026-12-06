@@ -1,0 +1,29 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "connected": true,
+    "protocol_version": "0.1.0",
+    "bridge_version": "0.1.0",
+    "mode": "verify",
+    "pid": 4242,
+    "game_version": "0.114.0",
+    "mod_manager_state": "Initialized",
+    "game_ready": true,
+    "main_menu_ready": true,
+    "deferred_startup_complete": true,
+    "profile_initialized": true,
+    "profile_id": 3,
+    "hud_badge_attached": true,
+    "mods": [
+      {
+        "id": "Sts2McpBridge",
+        "name": "STS2 MCP Bridge",
+        "version": "0.1.0",
+        "state": "Loaded",
+        "affects_gameplay": false,
+        "source": "ModsDirectory"
+      }
+    ]
+  }
+}

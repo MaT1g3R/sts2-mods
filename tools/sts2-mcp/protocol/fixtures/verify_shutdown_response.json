@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "result": {
+    "ok": true,
+    "quitting": true,
+    "profile_id": 3,
+    "save_before_quit": true
+  }
+}

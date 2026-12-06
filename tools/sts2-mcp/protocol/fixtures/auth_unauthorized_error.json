@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "error": {
+    "code": -32001,
+    "message": "ERR_UNAUTHORIZED: Client must authenticate with a valid per-launch token via system/auth."
+  }
+}

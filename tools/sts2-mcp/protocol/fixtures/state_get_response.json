@@ -1,0 +1,31 @@
+{
+  "jsonrpc": "2.0",
+  "id": 10,
+  "result": {
+    "phase": "CombatPlayerTurn",
+    "subphase": "player_play",
+    "mode": "play",
+    "is_quiescent": true,
+    "in_run": true,
+    "game_mode": "standard",
+    "ascension": 0,
+    "act_index": 0,
+    "act_id": "ACT.OVERGROWTH",
+    "act_floor": 1,
+    "total_floor": 1,
+    "player": {
+      "character_id": "CHARACTER.IRONCLAD",
+      "hp": 80,
+      "max_hp": 80,
+      "block": 0,
+      "gold": 99,
+      "energy": 3,
+      "max_energy": 3,
+      "stars": 0,
+      "max_potion_slots": 3,
+      "relics": [],
+      "potions": [],
+      "powers": []
+    }
+  }
+}

@@ -33,7 +33,8 @@
     "ERR_WRONG_PROFILE": -32003,
     "ERR_NOT_READY": -32004,
     "ERR_TIMEOUT": -32005,
-    "ERR_SHUTDOWN": -32006
+    "ERR_SHUTDOWN": -32006,
+    "ERR_INVALID_ACTION": -32007
   },
   "methods": {
     "system/auth": {
@@ -50,6 +51,194 @@
       "modes": ["verify"],
       "requires_auth": true,
       "requires_profile_3": true
+    },
+    "state/get": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/wait": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/deck": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/combat_piles": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/map": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/relics_potions": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/hover_tips": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "state/screenshot": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "knowledge/catalogue": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "knowledge/acts": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "knowledge/monster_moveset": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "knowledge/formulas": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "knowledge/preview_combat": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/respond_modal": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/start_run": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/continue_run": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/abandon_run": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/navigate_menu": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/close_capstone": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/play_card": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/use_potion": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/discard_potion": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/end_turn": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/choose_combat_option": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/select_hand_cards": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/select_combat_pile_cards": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/select_combat_grid_cards": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/choose_map_node": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/choose_event_option": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/crystal_sphere": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/shop": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/rest_site": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/treasure": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/claim_reward": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/proceed_rewards": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
+    },
+    "action/select_overlay_choice": {
+      "modes": ["play", "verify"],
+      "requires_auth": true,
+      "requires_profile_3": false
     }
-  }
+  },
+  "mcp_resources": [
+    "sts2://state/current",
+    "sts2://state/combat",
+    "sts2://state/map",
+    "sts2://state/deck",
+    "sts2://knowledge/formulas",
+    "sts2://knowledge/acts"
+  ]
 }

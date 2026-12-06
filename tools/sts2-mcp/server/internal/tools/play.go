@@ -40,4 +40,8 @@ func registerPlayTools(server *mcp.Server, mode protocol.Mode, client launcher.B
 			Bridge:     status,
 		}, nil
 	})
+
+	registerStateTools(server, mode, client)
+	registerKnowledgeTools(server, client)
+	registerActionTools(server, client)
 }

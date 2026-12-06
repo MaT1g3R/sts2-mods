@@ -20,6 +20,7 @@ type BridgeClient interface {
 	ExpectedMode() protocol.Mode
 	Status(ctx context.Context) (*protocol.StatusResult, error)
 	VerifyShutdown(ctx context.Context, saveBeforeQuit bool) (*protocol.VerifyShutdownResult, error)
+	Call(ctx context.Context, method string, params any, resultOut any) error
 	Close() error
 }
 

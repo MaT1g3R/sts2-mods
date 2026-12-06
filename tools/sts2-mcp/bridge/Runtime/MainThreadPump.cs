@@ -8,7 +8,7 @@ using Sts2McpBridge.Verify;
 
 namespace Sts2McpBridge.Runtime;
 
-internal sealed class MainThreadPump
+public sealed class MainThreadPump
 {
     public const string PumpNodeName = "Sts2McpBridgePump";
     private const int MaxItemsPerFrame = 64;

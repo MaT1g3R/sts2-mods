@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "knowledge/catalogue",
+  "params": {
+    "category": "cards",
+    "id": "STRIKE_IRONCLAD",
+    "include_upgraded": true,
+    "limit": 10
+  }
+}

@@ -17,6 +17,7 @@ public static class RpcErrorCodes
     public const int NotReady = -32004;
     public const int Timeout = -32005;
     public const int Shutdown = -32006;
+    public const int InvalidAction = -32007;
 }
 
 public static class ProtocolJson

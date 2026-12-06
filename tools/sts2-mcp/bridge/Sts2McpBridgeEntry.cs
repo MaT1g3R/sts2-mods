@@ -55,7 +55,8 @@ public static class Sts2McpBridgeEntry
                     pid: config.Pid,
                     statusHandler: ct => HandleStatusAsync(config, pump, ct),
                     shutdownHandler: (saveBeforeQuit, ct) => HandleVerifyShutdownAsync(pump, saveBeforeQuit, ct),
-                    profileProvider: ReadProfileSnapshot);
+                    profileProvider: ReadProfileSnapshot,
+                    pump: pump);
 
                 var ipcServer = new BridgeIpcServer(
                     config,

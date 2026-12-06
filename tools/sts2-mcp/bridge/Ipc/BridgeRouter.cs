@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Sts2McpBridge.Config;
+using Sts2McpBridge.Runtime;
 
 namespace Sts2McpBridge.Ipc;
 
@@ -20,6 +21,7 @@ public sealed class BridgeRouter
     private readonly Func<CancellationToken, Task<StatusResult>> _statusHandler;
     private readonly Func<bool, CancellationToken, Task<VerifyShutdownResult>> _shutdownHandler;
     private readonly Func<ProfileSnapshot> _profileProvider;
+    private readonly MainThreadPump? _pump;
 
     public BridgeRouter(
         BridgeMode mode,
@@ -27,7 +29,8 @@ public sealed class BridgeRouter
         int pid,
         Func<CancellationToken, Task<StatusResult>> statusHandler,
         Func<bool, CancellationToken, Task<VerifyShutdownResult>> shutdownHandler,
-        Func<ProfileSnapshot> profileProvider)
+        Func<ProfileSnapshot> profileProvider,
+        MainThreadPump? pump = null)
     {
         if (string.IsNullOrEmpty(expectedToken))
         {
@@ -40,6 +43,7 @@ public sealed class BridgeRouter
         _statusHandler = statusHandler;
         _shutdownHandler = shutdownHandler;
         _profileProvider = profileProvider;
+        _pump = pump;
     }
 
     public BridgeMode Mode => _mode;
@@ -114,11 +118,26 @@ public sealed class BridgeRouter
             {
                 "system/status" => RpcResponse.Ok(request.Id, await _statusHandler(ct).ConfigureAwait(false)),
                 "verify/shutdown" => await HandleVerifyShutdownAsync(request, ct).ConfigureAwait(false),
-                _ => RpcResponse.Fail(
-                    request.Id,
-                    RpcErrorCodes.MethodNotFound,
-                    $"METHOD_NOT_FOUND: Unknown RPC method '{method}'.")
+                _ => (_pump != null
+                        ? await Phase1RouterHandlers.TryHandleAsync(method, request, _pump, _mode, ct).ConfigureAwait(false)
+                        : null)
+                    ?? RpcResponse.Fail(
+                        request.Id,
+                        RpcErrorCodes.MethodNotFound,
+                        $"METHOD_NOT_FOUND: Unknown RPC method '{method}'."),
             };
+        }
+        catch (ModeForbiddenException ex)
+        {
+            return RpcResponse.Fail(request.Id, RpcErrorCodes.ModeForbidden, ex.Message);
+        }
+        catch (InvalidActionException ex)
+        {
+            return RpcResponse.Fail(request.Id, RpcErrorCodes.InvalidAction, $"ERR_INVALID_ACTION: {ex.Message}");
+        }
+        catch (ArgumentException ex)
+        {
+            return RpcResponse.Fail(request.Id, RpcErrorCodes.InvalidParams, $"INVALID_PARAMS: {ex.Message}");
         }
         catch (OperationCanceledException)
         {

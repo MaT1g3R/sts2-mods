@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "result": {
+    "category": "cards",
+    "total_matching": 1,
+    "entries": [
+      {
+        "id": "CARD.STRIKE_IRONCLAD",
+        "entry": "STRIKE_IRONCLAD",
+        "name": "Strike",
+        "type": "Attack",
+        "rarity": "Basic",
+        "energy_cost": "1"
+      }
+    ]
+  }
+}

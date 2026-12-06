@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "result": {
+    "ok": true,
+    "action": "play_card",
+    "phase": "CombatPlayerTurn",
+    "quiescence_reason": "idle",
+    "settled": true,
+    "message": "Enqueued Strike Ironclad."
+  }
+}

@@ -29,6 +29,7 @@ const (
 	CodeNotReady      = -32004
 	CodeTimeout       = -32005
 	CodeShutdown      = -32006
+	CodeInvalidAction = -32007
 )
 
 type Mode string

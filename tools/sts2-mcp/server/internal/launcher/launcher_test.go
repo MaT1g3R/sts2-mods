@@ -86,6 +86,7 @@ type fakeBridgeClient struct {
 
 func (c *fakeBridgeClient) ExpectedMode() protocol.Mode { return c.mode }
 func (c *fakeBridgeClient) Close() error                { return nil }
+func (c *fakeBridgeClient) Call(_ context.Context, _ string, _ any, _ any) error { return nil }
 func (c *fakeBridgeClient) Status(_ context.Context) (*protocol.StatusResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -243,6 +244,7 @@ type probeBridgeClient struct {
 
 func (c *probeBridgeClient) ExpectedMode() protocol.Mode { return c.expectedMode }
 func (c *probeBridgeClient) Close() error                { return nil }
+func (c *probeBridgeClient) Call(_ context.Context, _ string, _ any, _ any) error { return nil }
 func (c *probeBridgeClient) Status(_ context.Context) (*protocol.StatusResult, error) {
 	return c.status, nil
 }

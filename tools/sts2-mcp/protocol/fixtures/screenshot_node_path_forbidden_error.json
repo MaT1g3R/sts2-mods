@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "error": {
+    "code": -32002,
+    "message": "ERR_MODE_FORBIDDEN: Parameter 'node_path' for 'state/screenshot' is forbidden in 'play' mode."
+  }
+}

@@ -22,6 +22,7 @@ type stubClient struct {
 
 func (c *stubClient) ExpectedMode() protocol.Mode { return c.mode }
 func (c *stubClient) Close() error                { return nil }
+func (c *stubClient) Call(_ context.Context, _ string, _ any, _ any) error { return nil }
 func (c *stubClient) Status(_ context.Context) (*protocol.StatusResult, error) {
 	if !c.connected {
 		return nil, os.ErrNotExist
@@ -90,7 +91,9 @@ func TestPlayModeExposesOnlyFairPlayTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 
-	want := []string{"get_connection_status"}
+	slices.Sort(names)
+
+	want := phase1FairPlayToolsSorted()
 	if !slices.Equal(names, want) {
 		t.Fatalf("play mode tools=%v, want %v", names, want)
 	}
@@ -146,13 +149,13 @@ func TestVerifyModeExposesLifecycleAndLogTools(t *testing.T) {
 	}
 	slices.Sort(names)
 
-	want := []string{
+	want := append(phase1FairPlayToolsSorted(),
 		"dev_launch_game",
 		"dev_read_logs",
 		"dev_restart_game",
 		"dev_shutdown_game",
-		"get_connection_status",
-	}
+	)
+	slices.Sort(want)
 	if !slices.Equal(names, want) {
 		t.Fatalf("verify mode tools=%v, want %v", names, want)
 	}

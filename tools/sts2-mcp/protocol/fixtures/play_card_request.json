@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "method": "action/play_card",
+  "params": {
+    "hand_index": 0,
+    "target_combat_id": 2,
+    "wait_for_idle": true,
+    "timeout_ms": 5000,
+    "include_state": true
+  }
+}

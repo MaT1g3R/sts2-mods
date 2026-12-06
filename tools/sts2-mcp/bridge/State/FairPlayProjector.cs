@@ -614,8 +614,26 @@ public static class FairPlayProjector
             Keywords: card.Keywords.Select(static k => k.ToString()).OrderBy(static k => k, StringComparer.Ordinal).ToArray(),
             EnchantmentId: card.Enchantment?.Id.ToString(),
             AfflictionId: card.Affliction?.Id.ToString(),
-            Description: SafeString(() => card.GetDescriptionForPile(pileType)),
+            Description: DescribeCard(card, pileType),
             IsSelected: isSelected);
+    }
+
+    // Mirrors NCard.UpdateVisuals: preview values are display-only and otherwise keep the values computed for
+    // whichever pile the card was last shown in, so cards in draw/discard can show stale Slow/Vulnerable damage.
+    private static string DescribeCard(CardModel card, PileType pileType)
+    {
+        return SafeString(() =>
+        {
+            Creature? target = card.CurrentTarget;
+            card.DynamicVars.ClearPreview();
+            card.UpdateDynamicVarPreview(CardPreviewMode.Normal, target, card.DynamicVars);
+            if (card.Enchantment != null)
+            {
+                card.Enchantment.DynamicVars.ClearPreview();
+                card.UpdateDynamicVarPreview(CardPreviewMode.Normal, target, card.Enchantment.DynamicVars);
+            }
+            return card.GetDescriptionForPile(pileType, target);
+        });
     }
 
     private static RelicSnapshot ProjectRelic(RelicModel relic)

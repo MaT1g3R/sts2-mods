@@ -1,14 +1,14 @@
 using Godot;
 using MegaCrit.Sts2.Core.Nodes;
 
-namespace Sts2HotReloader;
+namespace Sts2DevTools.HotReload;
 
 /// <summary>
 /// Non-blocking corner toast banner for live hot-reload status feedback.
 /// </summary>
 internal static class HotReloadToast
 {
-    private const string LayerName = "Sts2HotReloaderToastLayer";
+    private const string LayerName = "Sts2DevToolsToastLayer";
     private const string KreonBoldPath = "res://themes/kreon_bold_glyph_space_one.tres";
 
     private static readonly Color BgColor = new(0.06f, 0.11f, 0.14f, 0.92f);

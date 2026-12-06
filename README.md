@@ -9,7 +9,7 @@ Monorepo for Slay the Spire 2 mods:
 
 Developer tooling (excluded from auto-detected publishable mods):
 
-- [`tools/sts2-hot-reloader/`](./tools/sts2-hot-reloader) — Dev-only hot-reload host (`Sts2HotReloader`) that loads mods from `dev-mods/` inside collectible `AssemblyLoadContext`s without restarting STS2 from Steam
+- [`tools/sts2-dev-tools/`](./tools/sts2-dev-tools) — Developer toolkit mod (`Sts2DevTools`) for STS2 mod development, including a live hot-reload host that loads mods from `dev-mods/` inside collectible `AssemblyLoadContext`s without restarting STS2 from Steam
 
 ## Usage
 
@@ -30,8 +30,8 @@ make build-all            # build and test all detected mods
 make deploy-<mod>         # or: make deploy MOD=<mod>
 make deploy-all           # build, test, and deploy all detected mods
 
-# 3. Live hot-reload workflow (no Steam restart required)
-make hot-install          # one-time install of Sts2HotReloader into <game>/mods/
+# 3. Dev tools & live hot-reload workflow (no Steam restart required)
+make dev-install          # one-time install of Sts2DevTools into <game>/mods/ (alias: hot-install)
 make hot-deploy-<mod>     # build and hot-reload a mod in the running game
 make hot-deploy-all       # switch all mods to hot-reload mode
 make hot-watch-<mod>      # watch .cs/.csproj/.proto files and hot-reload on save
@@ -52,7 +52,7 @@ make bump-all BUMP=minor NOTE="Support STS2 v0.115.0" DRY_RUN=1
 
 ### Hot Reloading (Dev)
 
-1. Run `make hot-deploy-all` (or `make hot-deploy-<mod>`) once before starting STS2 from Steam. This installs `Sts2HotReloader`, removes any normal `<game>/mods/<ModId>/` copy to avoid double-loading, and stages the mod into `<game>/mods/Sts2HotReloader/dev-mods/<ModId>/`.
+1. Run `make hot-deploy-all` (or `make hot-deploy-<mod>`) once before starting STS2 from Steam. This installs `Sts2DevTools`, removes any normal `<game>/mods/<ModId>/` copy to avoid double-loading, and stages the mod into `<game>/mods/Sts2DevTools/dev-mods/<ModId>/`.
 2. While the game is running, run `make hot-deploy-<mod>` after edits—or leave `make hot-watch-<mod>` running to rebuild and reload automatically on save.
 3. Press **`F9`** or **`Ctrl+Shift+R`** in-game at any time to force-reload all enabled dev mods. Hot-reloaded mods also appear in STS2's **Installed Mods** screen and can be toggled on/off live via their checkboxes.
 4. When finished developing, run `make deploy-<mod>` to automatically clear `dev-mods/<ModId>/` and deploy normally to `<game>/mods/<ModId>/`.
@@ -66,5 +66,5 @@ make bump-all BUMP=minor NOTE="Support STS2 v0.115.0" DRY_RUN=1
 
 1. Create a top-level directory `<my-mod>/` with `<MyMod>.csproj` and `<MyMod>.json` (supporting `-p:DeployToMods=true|false`).
 2. Add optional test projects under `<my-mod>/` — both `dotnet test` (`IsTestProject`/`Microsoft.NET.Test.Sdk`) and console test runners (`OutputType=Exe` under `tests/`/`Tests/`) are detected automatically.
-3. To support live hot reloading via `Sts2HotReloader`, expose a `public static void Shutdown()` method on the `[ModInitializer]` type that unpatches Harmony and frees any injected Godot nodes/signals.
+3. To support live hot reloading via `Sts2DevTools`, expose a `public static void Shutdown()` method on the `[ModInitializer]` type that unpatches Harmony and frees any injected Godot nodes/signals.
 4. For Steam Workshop publishing, add `<my-mod>/steam/` containing `workshop.json`, `steam_appid.txt` (`2868840`), and `image.png` (< 1 MB), then run `make steam-prepare-<my-mod>` / `make steam-upload-<my-mod>` (backed by [`scripts/steam-upload.sh`](./scripts/steam-upload.sh)).

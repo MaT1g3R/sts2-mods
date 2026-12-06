@@ -14,7 +14,7 @@ using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 using MegaCrit.Sts2.Core.Saves;
 
-namespace Sts2HotReloader;
+namespace Sts2DevTools.HotReload;
 
 /// <summary>
 /// Manages dev mods under <c>dev-mods/&lt;ModId&gt;/</c> inside collectible AssemblyLoadContexts,
@@ -83,7 +83,7 @@ internal static class HotReloadHost
         string? hostDir = Path.GetDirectoryName(typeof(HotReloadHost).Assembly.Location);
         if (string.IsNullOrEmpty(hostDir))
         {
-            Log.Error("[HotReload] Could not determine Sts2HotReloader directory.");
+            Log.Error("[HotReload] Could not determine Sts2DevTools directory.");
             return;
         }
 
@@ -643,7 +643,7 @@ internal static class HotReloadHost
                     string baseDesc = string.IsNullOrWhiteSpace(parsed.description)
                         ? string.Empty
                         : parsed.description.TrimEnd() + "\n\n";
-                    parsed.description = $"{baseDesc}[Hot Reload enabled — managed by Sts2HotReloader]";
+                    parsed.description = $"{baseDesc}[Hot Reload enabled — managed by Sts2DevTools]";
                     return parsed;
                 }
             }
@@ -661,7 +661,7 @@ internal static class HotReloadHost
             version = "dev",
             hasDll = true,
             affectsGameplay = false,
-            description = "[Hot Reload enabled — managed by Sts2HotReloader]"
+            description = "[Hot Reload enabled — managed by Sts2DevTools]"
         };
     }
 

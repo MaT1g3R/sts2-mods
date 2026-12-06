@@ -1,0 +1,11 @@
+{
+  "id": "Sts2DevTools",
+  "name": "STS2 Dev Tools",
+  "author": "vmService",
+  "description": "Developer utilities for Slay the Spire 2 modding, including live hot reload from dev-mods/ in collectible AssemblyLoadContexts.",
+  "version": "1.0.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}

@@ -7,32 +7,11 @@ using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Debug;
 using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 
-namespace Sts2HotReloader;
-
-[ModInitializer("Initialize")]
-public static class Sts2HotReloaderEntry
-{
-    public const string ModId = "Sts2HotReloader";
-    private const string HarmonyId = "com.vmservice.sts2hotreloader";
-
-    public static void Initialize()
-    {
-        try
-        {
-            new Harmony(HarmonyId).PatchAll(typeof(Sts2HotReloaderEntry).Assembly);
-            HotReloadHost.Initialize();
-            Log.Info($"[{ModId}] Initialized successfully.");
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"[{ModId}] Failed to initialize: {ex}");
-        }
-    }
-}
+namespace Sts2DevTools.HotReload;
 
 internal static class HotReloadGameLifecycle
 {
-    private const string TimerNodeName = "Sts2HotReloaderPollTimer";
+    private const string TimerNodeName = "Sts2DevToolsHotReloadPollTimer";
 
     public static void EnsureAttachedToGame(NGame? game)
     {

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Build a mod and deploy it into Sts2HotReloader/dev-mods/<AssemblyName>/ for live hot reload.
+# Build a mod and deploy it into Sts2DevTools/dev-mods/<AssemblyName>/ for live hot reload.
 # Usage: sh scripts/hot-deploy.sh <mod-dir> [configuration] [--disable]
 
 if [ "$#" -lt 1 ]; then
@@ -64,7 +64,7 @@ MOD_CSPROJ=$(find_mod_csproj "$MOD_DIR") || {
     exit 1
 }
 ASSEMBLY_NAME=$(extract_assembly_name "$MOD_CSPROJ")
-HOST_DIR="$GAME_DIR/mods/Sts2HotReloader"
+HOST_DIR="$GAME_DIR/mods/Sts2DevTools"
 DEV_MOD_DIR="$HOST_DIR/dev-mods/$ASSEMBLY_NAME"
 VANILLA_MOD_DIR="$GAME_DIR/mods/$ASSEMBLY_NAME"
 
@@ -78,10 +78,10 @@ if [ "$DISABLE_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-# Ensure Sts2HotReloader host mod is installed
-if [ ! -f "$HOST_DIR/Sts2HotReloader.dll" ] || [ ! -f "$HOST_DIR/Sts2HotReloader.json" ]; then
-    printf '==> Installing Sts2HotReloader host mod to %s...\n' "$HOST_DIR"
-    dotnet build "tools/sts2-hot-reloader/Sts2HotReloader.csproj" \
+# Ensure Sts2DevTools host mod is installed
+if [ ! -f "$HOST_DIR/Sts2DevTools.dll" ] || [ ! -f "$HOST_DIR/Sts2DevTools.json" ]; then
+    printf '==> Installing Sts2DevTools host mod to %s...\n' "$HOST_DIR"
+    dotnet build "tools/sts2-dev-tools/Sts2DevTools.csproj" \
         -c "$CONFIGURATION" \
         -p:DeployToMods=true \
         -p:Sts2GameDir="$GAME_DIR"
@@ -152,7 +152,7 @@ else
     rm -f "$DEV_MOD_DIR/manifest.cfg"
 fi
 
-# Atomic stamp write triggers a single reload in Sts2HotReloader
+# Atomic stamp write triggers a single reload in Sts2DevTools
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$-$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
 printf '%s\n' "$STAMP" > "$DEV_MOD_DIR/reload.stamp.tmp"
 mv "$DEV_MOD_DIR/reload.stamp.tmp" "$DEV_MOD_DIR/reload.stamp"

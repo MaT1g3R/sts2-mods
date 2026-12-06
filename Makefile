@@ -29,7 +29,7 @@ STEAM_UPLOAD_TARGETS  := $(addprefix steam-upload-,$(MODS))
 .PHONY: help list versions \
         build build-all $(BUILD_TARGETS) \
         deploy deploy-all $(DEPLOY_TARGETS) \
-        hot-install \
+        dev-install hot-install \
         hot-deploy hot-deploy-all $(HOT_DEPLOY_TARGETS) \
         hot-watch $(HOT_WATCH_TARGETS) \
         hot-disable hot-disable-all $(HOT_DISABLE_TARGETS) \
@@ -62,16 +62,16 @@ help:
 	@echo "Targets (use either <target>-<mod> or <target> MOD=<mod>):"
 	@echo "  build-<mod>           Build and test a mod without deploying"
 	@echo "  deploy-<mod>          Build, test, and deploy a mod to the local STS2 mods directory"
-	@echo "  hot-deploy-<mod>      Build and hot-reload a mod in a running game (via Sts2HotReloader)"
+	@echo "  hot-deploy-<mod>      Build and hot-reload a mod in a running game (via Sts2DevTools)"
 	@echo "  hot-watch-<mod>       Watch a mod's sources and hot-reload automatically on save"
-	@echo "  hot-disable-<mod>     Remove a mod from Sts2HotReloader/dev-mods/"
+	@echo "  hot-disable-<mod>     Remove a mod from Sts2DevTools/dev-mods/"
 	@echo "  steam-prepare-<mod>   Prepare/stage a Steam Workshop release for a mod"
 	@echo "  steam-upload-<mod>    Prepare and upload a mod to Steam Workshop"
 	@echo ""
 	@echo "Generic & aggregate targets:"
 	@echo "  build MOD=<mod>           Same as build-<mod>"
 	@echo "  deploy MOD=<mod>          Same as deploy-<mod>"
-	@echo "  hot-install               Build and install the Sts2HotReloader dev host mod"
+	@echo "  dev-install               Build and install the Sts2DevTools mod (alias: hot-install)"
 	@echo "  hot-deploy MOD=<mod>      Same as hot-deploy-<mod>"
 	@echo "  hot-deploy-all            Hot-deploy all detected mods to dev-mods/"
 	@echo "  hot-watch MOD=<mod>       Same as hot-watch-<mod>"
@@ -169,11 +169,13 @@ $(DEPLOY_TARGETS): deploy-%: build-%
 	dotnet build "$$MOD_CSPROJ" -c "$(CONFIGURATION)" -p:DeployToMods=true --no-restore $(DOTNET_GAME_DIR_ARG)
 
 # ------------------------------------------------------------------------------
-# 2b. Live hot-reload workflow (via tools/sts2-hot-reloader)
+# 2b. Developer tools & live hot-reload workflow (via tools/sts2-dev-tools)
 # ------------------------------------------------------------------------------
-hot-install:
-	@echo "==> Building and installing Sts2HotReloader ($(CONFIGURATION))..."
-	@dotnet build tools/sts2-hot-reloader/Sts2HotReloader.csproj -c "$(CONFIGURATION)" -p:DeployToMods=true $(DOTNET_GAME_DIR_ARG)
+dev-install:
+	@echo "==> Building and installing Sts2DevTools ($(CONFIGURATION))..."
+	@dotnet build tools/sts2-dev-tools/Sts2DevTools.csproj -c "$(CONFIGURATION)" -p:DeployToMods=true $(DOTNET_GAME_DIR_ARG)
+
+hot-install: dev-install
 
 hot-deploy:
 	$(REQUIRE_MOD)

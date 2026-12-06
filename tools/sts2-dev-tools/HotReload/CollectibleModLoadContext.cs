@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using MegaCrit.Sts2.Core.Modding;
 
-namespace Sts2HotReloader;
+namespace Sts2DevTools.HotReload;
 
 /// <summary>
 /// Collectible AssemblyLoadContext that snapshots a dev-mod directory's DLLs and PDBs into memory

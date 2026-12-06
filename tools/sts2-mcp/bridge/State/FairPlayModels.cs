@@ -227,7 +227,8 @@ public sealed record OverlaySnapshot(
     [property: JsonPropertyName("rewards")] IReadOnlyList<RewardSnapshot>? Rewards,
     [property: JsonPropertyName("bundles")] IReadOnlyList<BundleSnapshot>? Bundles,
     [property: JsonPropertyName("relics")] IReadOnlyList<RelicSnapshot>? Relics,
-    [property: JsonPropertyName("crystal_sphere")] CrystalSphereSnapshot? CrystalSphere);
+    [property: JsonPropertyName("crystal_sphere")] CrystalSphereSnapshot? CrystalSphere,
+    [property: JsonPropertyName("prompt")] string? Prompt = null);
 
 public sealed record RewardAlternativeSnapshot(
     [property: JsonPropertyName("index")] int Index,

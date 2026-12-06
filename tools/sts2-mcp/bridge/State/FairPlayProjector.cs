@@ -775,25 +775,28 @@ public static class FairPlayProjector
                     SelectedInstanceIds: selected.Select(static c => c.GetHashCode()).ToArray());
             }
             case "simple_grid_selection" when top is NSimpleCardSelectScreen simpleScreen:
-            {
-                CardSelectorPrefs prefs = SimpleSelectPrefsField?.GetValue(simpleScreen) is CardSelectorPrefs p ? p : default;
-                HashSet<CardModel> selected = SimpleSelectSelectedField?.GetValue(simpleScreen) as HashSet<CardModel> ?? new HashSet<CardModel>();
-                NCardGrid? grid = SimpleSelectGridField?.GetValue(simpleScreen) as NCardGrid;
-                IReadOnlyList<CardModel> displayed = grid?.CurrentlyDisplayedCards?.ToArray() ?? Array.Empty<CardModel>();
-                return new CombatChoiceSnapshot(
-                    Kind: "simple_grid_selection",
-                    Prompt: SafeLocText(prefs.Prompt),
-                    MinSelect: prefs.MinSelect,
-                    MaxSelect: prefs.MaxSelect,
-                    RequireManualConfirmation: prefs.RequireManualConfirmation,
-                    CanSkip: prefs.MinSelect == 0,
-                    CanConfirm: selected.Count >= Math.Min(prefs.MinSelect, displayed.Count),
-                    Options: displayed.Select((c, i) => ProjectCard(c, i, PileType.None, selected.Contains(c))).ToArray(),
-                    SelectedInstanceIds: selected.Select(static c => c.GetHashCode()).ToArray());
-            }
+                return ProjectSimpleGridChoice(simpleScreen);
             default:
                 return null;
         }
+    }
+
+    private static CombatChoiceSnapshot ProjectSimpleGridChoice(NSimpleCardSelectScreen screen)
+    {
+        CardSelectorPrefs prefs = SimpleSelectPrefsField?.GetValue(screen) is CardSelectorPrefs p ? p : default;
+        HashSet<CardModel> selected = SimpleSelectSelectedField?.GetValue(screen) as HashSet<CardModel> ?? new HashSet<CardModel>();
+        NCardGrid? grid = SimpleSelectGridField?.GetValue(screen) as NCardGrid;
+        IReadOnlyList<CardModel> displayed = grid?.CurrentlyDisplayedCards?.ToArray() ?? Array.Empty<CardModel>();
+        return new CombatChoiceSnapshot(
+            Kind: "simple_grid_selection",
+            Prompt: SafeLocText(prefs.Prompt),
+            MinSelect: prefs.MinSelect,
+            MaxSelect: prefs.MaxSelect,
+            RequireManualConfirmation: prefs.RequireManualConfirmation,
+            CanSkip: prefs.MinSelect == 0,
+            CanConfirm: selected.Count >= Math.Min(prefs.MinSelect, displayed.Count),
+            Options: displayed.Select((c, i) => ProjectCard(c, i, PileType.None, selected.Contains(c))).ToArray(),
+            SelectedInstanceIds: selected.Select(static c => c.GetHashCode()).ToArray());
     }
 
     private static OverlaySnapshot? ProjectOverlay(Player? me)
@@ -975,6 +978,26 @@ public static class FairPlayProjector
                 Bundles: null,
                 Relics: null,
                 CrystalSphere: csSnap);
+        }
+
+        if (top is NSimpleCardSelectScreen simpleScreen)
+        {
+            CombatChoiceSnapshot choice = ProjectSimpleGridChoice(simpleScreen);
+            return new OverlaySnapshot(
+                Kind: nameof(NSimpleCardSelectScreen),
+                CanProceed: null,
+                CanSkip: choice.CanSkip,
+                CanConfirm: choice.CanConfirm,
+                PreviewVisible: null,
+                MinSelect: choice.MinSelect,
+                MaxSelect: choice.MaxSelect,
+                Cards: choice.Options,
+                Alternatives: null,
+                Rewards: null,
+                Bundles: null,
+                Relics: null,
+                CrystalSphere: null,
+                Prompt: choice.Prompt);
         }
 
         if (top is NDeckCardSelectScreen or NDeckUpgradeSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen)

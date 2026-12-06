@@ -493,7 +493,7 @@ public static class CombatActions
         return chosen;
     }
 
-    private static void SelectCardsInGrid(
+    internal static void SelectCardsInGrid(
         NCardGrid grid,
         IReadOnlyList<int>? indices,
         IReadOnlyList<int>? instanceIds)

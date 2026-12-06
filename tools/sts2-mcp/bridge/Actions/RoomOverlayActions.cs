@@ -75,6 +75,12 @@ public static class RoomOverlayActions
     private static readonly MethodInfo? ByrdCompleteMethod =
         typeof(NByrdEvolutionVfx).GetMethod("CompleteAnimation", BindingFlags.Instance | BindingFlags.NonPublic);
 
+    private static readonly FieldInfo? SimpleSelectGridField =
+        typeof(NSimpleCardSelectScreen).GetField("_grid", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.FlattenHierarchy);
+
+    private static readonly FieldInfo? SimpleSelectConfirmField =
+        typeof(NSimpleCardSelectScreen).GetField("_confirmButton", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.FlattenHierarchy);
+
     public static Task<ActionOutcome> ChooseMapNodeAsync(
         MainThreadPump pump,
         BridgeMode mode,
@@ -671,6 +677,11 @@ public static class RoomOverlayActions
                 }, ct).ConfigureAwait(false);
             }
 
+            if (top is NSimpleCardSelectScreen simpleScreen)
+            {
+                return await HandleSimpleCardSelectScreenAsync(pump, simpleScreen, verb, p, ct).ConfigureAwait(false);
+            }
+
             if (top is NDeckCardSelectScreen or NDeckUpgradeSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen)
             {
                 return await HandleDeckSelectionScreenAsync(pump, (Node)top, verb, p, ct).ConfigureAwait(false);
@@ -828,6 +839,69 @@ public static class RoomOverlayActions
         }
         holders[idx].ForceClick();
         return $"Selected relic at index {idx}.";
+    }
+
+    private static async Task<string> HandleSimpleCardSelectScreenAsync(
+        MainThreadPump pump,
+        NSimpleCardSelectScreen screen,
+        string verb,
+        OverlayChoiceParams p,
+        CancellationToken ct)
+    {
+        if (verb is "skip" or "cancel")
+        {
+            return await pump.InvokeAsync(() =>
+            {
+                List<NBackButton> backs = new List<NBackButton>();
+                AsyncMainThread.FindAll(screen, backs);
+                NBackButton? back = backs.FirstOrDefault(static b => b.IsVisibleInTree() && b.IsEnabled);
+                if (back == null)
+                {
+                    throw new InvalidActionException("Skip/Cancel is unavailable on NSimpleCardSelectScreen.");
+                }
+                back.ForceClick();
+                return "Skipped simple card selection.";
+            }, ct).ConfigureAwait(false);
+        }
+
+        bool hasTargets = p.Index.HasValue || p.Indices is { Count: > 0 } || p.CardInstanceIds is { Count: > 0 };
+        if (hasTargets)
+        {
+            await pump.InvokeAsync(() =>
+            {
+                NCardGrid grid = SimpleSelectGridField?.GetValue(screen) as NCardGrid
+                    ?? throw new InvalidActionException("Card grid unavailable on simple card select screen.");
+                IReadOnlyList<int>? indices = p.Indices;
+                if (indices == null && p.Index.HasValue)
+                {
+                    indices = new[] { p.Index.Value };
+                }
+                CombatActions.SelectCardsInGrid(grid, indices, p.CardInstanceIds);
+                return true;
+            }, ct).ConfigureAwait(false);
+
+            await AsyncMainThread.AwaitFramesAsync(pump, 2, ct).ConfigureAwait(false);
+        }
+        else if (verb == "select")
+        {
+            throw new ArgumentException("select_overlay_choice on NSimpleCardSelectScreen requires index, indices, or card_instance_ids.");
+        }
+
+        return await pump.InvokeAsync(() =>
+        {
+            if (NOverlayStack.Instance?.Peek() != screen || !GodotObject.IsInstanceValid(screen))
+            {
+                return "Simple card selection completed.";
+            }
+
+            NConfirmButton? confirmBtn = SimpleSelectConfirmField?.GetValue(screen) as NConfirmButton;
+            if (confirmBtn != null && confirmBtn.IsEnabled)
+            {
+                confirmBtn.ForceClick();
+                return "Selected and confirmed simple card selection.";
+            }
+            return hasTargets ? "Selected card(s) on NSimpleCardSelectScreen." : "Confirm is not enabled on NSimpleCardSelectScreen.";
+        }, ct).ConfigureAwait(false);
     }
 
     private static async Task<string> HandleDeckSelectionScreenAsync(

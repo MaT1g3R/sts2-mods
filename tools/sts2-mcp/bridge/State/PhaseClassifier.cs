@@ -157,8 +157,10 @@ public static class PhaseClassifier
 
         if (s.HasSimpleCardSelectScreen)
         {
+            // NSimpleCardSelectScreen is also opened out of combat (e.g. Neow's Blitz draft); only call it a
+            // combat choice while combat is actually running.
             return new PhaseClassification(
-                BridgePhase.CombatChoice,
+                s.CombatInProgress ? BridgePhase.CombatChoice : BridgePhase.Overlay,
                 "simple_grid_selection",
                 nameof(NSimpleCardSelectScreen),
                 !s.InTransition,

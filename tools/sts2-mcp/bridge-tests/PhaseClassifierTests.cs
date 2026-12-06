@@ -122,6 +122,22 @@ public sealed class PhaseClassifierTests
     }
 
     [Fact]
+    public void ClassifiesOutOfCombatSimpleGridSelectionAsOverlay()
+    {
+        PhaseSignals signals = ReadyMainMenu() with
+        {
+            InRun = true,
+            HasSimpleCardSelectScreen = true,
+        };
+
+        PhaseClassification result = PhaseClassifier.Classify(signals);
+        Assert.Equal(BridgePhase.Overlay, result.Phase);
+        Assert.Equal("simple_grid_selection", result.Subphase);
+        Assert.Equal("NSimpleCardSelectScreen", result.ScreenName);
+        Assert.True(result.RequiresImmediateDecision);
+    }
+
+    [Fact]
     public void ClassifiesCombatPlayerTurnVsEnemyAndBusyTransitions()
     {
         PhaseSignals combatIdle = ReadyMainMenu() with { InRun = true, CombatInProgress = true };

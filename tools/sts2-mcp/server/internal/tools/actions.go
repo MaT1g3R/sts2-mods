@@ -106,8 +106,8 @@ type ClaimRewardInput struct {
 type SelectOverlayChoiceInput struct {
 	Action           string `json:"action,omitempty" jsonschema:"Action: select, select_card, alternative, select_bundle, select_relic, skip, cancel, confirm, close, or dismiss."`
 	Index            *int   `json:"index,omitempty" jsonschema:"0-based option index."`
-	Indices          []int  `json:"indices,omitempty" jsonschema:"Multiple 0-based card indices for deck selection screens."`
-	CardInstanceIds  []int  `json:"card_instance_ids,omitempty" jsonschema:"Card instance_ids for deck selection screens."`
+	Indices          []int  `json:"indices,omitempty" jsonschema:"Multiple 0-based card indices for deck and simple card selection screens."`
+	CardInstanceIds  []int  `json:"card_instance_ids,omitempty" jsonschema:"Card instance_ids for deck and simple card selection screens."`
 	BundleIndex      *int   `json:"bundle_index,omitempty" jsonschema:"Bundle index for NChooseABundleSelectionScreen."`
 	RelicIndex       *int   `json:"relic_index,omitempty" jsonschema:"Relic index for NChooseARelicSelection."`
 	AlternativeIndex *int   `json:"alternative_index,omitempty" jsonschema:"Alternative button index on NCardRewardSelectionScreen."`
@@ -128,7 +128,7 @@ func registerActionTools(server *mcp.Server, client launcher.BridgeClient) {
 	addForwardedTool[ChooseCombatOptionInput](server, "choose_combat_option", "Choose or skip a card option on NChooseACardSelectionScreen (e.g. Discovery).", "action/choose_combat_option", client)
 	addForwardedTool[MultiCardSelectInput](server, "select_hand_cards", "Select cards and optionally confirm on NPlayerHand in SimpleSelect/UpgradeSelect mode.", "action/select_hand_cards", client)
 	addForwardedTool[MultiCardSelectInput](server, "select_combat_pile_cards", "Select cards and confirm on NCombatPileCardSelectScreen.", "action/select_combat_pile_cards", client)
-	addForwardedTool[MultiCardSelectInput](server, "select_combat_grid_cards", "Select cards and confirm on NSimpleCardSelectScreen.", "action/select_combat_grid_cards", client)
+	addForwardedTool[MultiCardSelectInput](server, "select_combat_grid_cards", "Select cards and confirm on NSimpleCardSelectScreen (in or out of combat).", "action/select_combat_grid_cards", client)
 	addForwardedTool[ChooseMapNodeInput](server, "choose_map_node", "Click a travelable map node at (row, col) to enter the next room.", "action/choose_map_node", client)
 	addForwardedTool[ChooseEventOptionInput](server, "choose_event_option", "Advance Ancient dialogue, open Fake Merchant, select an event option, or proceed.", "action/choose_event_option", client)
 	addForwardedTool[CrystalSphereActionInput](server, "crystal_sphere_action", "Interact with the Crystal Sphere minigame: set tool, click a hidden cell, or proceed.", "action/crystal_sphere", client)
@@ -137,5 +137,5 @@ func registerActionTools(server *mcp.Server, client launcher.BridgeClient) {
 	addForwardedTool[TreasureActionInput](server, "treasure_action", "Open the treasure chest, pick visible relics, or click Proceed.", "action/treasure", client)
 	addForwardedTool[ClaimRewardInput](server, "claim_reward", "Click a reward or linked reward option on NRewardsScreen.", "action/claim_reward", client)
 	addForwardedTool[ActionWaitInput](server, "proceed_rewards", "Click Proceed/Skip on NRewardsScreen.", "action/proceed_rewards", client)
-	addForwardedTool[SelectOverlayChoiceInput](server, "select_overlay_choice", "Handle card rewards (incl. alternatives), deck card/upgrade/transform/enchant screens, bundles, relics, and NByrdEvolutionVfx.", "action/select_overlay_choice", client)
+	addForwardedTool[SelectOverlayChoiceInput](server, "select_overlay_choice", "Handle card rewards (incl. alternatives), deck card/upgrade/transform/enchant screens, simple card select screens (incl. out-of-combat drafts), bundles, relics, and NByrdEvolutionVfx.", "action/select_overlay_choice", client)
 }

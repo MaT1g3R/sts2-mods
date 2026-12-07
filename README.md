@@ -10,6 +10,7 @@ Monorepo for Slay the Spire 2 mods:
 Developer tooling (excluded from auto-detected publishable mods):
 
 - [`tools/sts2-dev-tools/`](./tools/sts2-dev-tools) — Developer toolkit mod (`Sts2DevTools`) for STS2 mod development, including a live hot-reload host that loads mods from `dev-mods/` inside collectible `AssemblyLoadContext`s without restarting STS2 from Steam
+- [`tools/sts2-mcp/`](./tools/sts2-mcp) — MCP server (`sts2-mcp`) and in-game bridge (`Sts2McpBridge`) supporting fair-play mode (`play`) and Profile-3 automated mod verification (`verify`) plus [`verify-suite/`](./tools/sts2-mcp/verify-suite)
 
 ## Usage
 
@@ -48,6 +49,12 @@ make versions
 make bump BUMP=patch MODS="run-history-plus run-resumer"
 make bump-all BUMP=minor NOTE="Support STS2 v0.115.0" DRY_RUN=1
 ./scripts/bump-version.py patch run-history-plus sts2-calculator
+
+# 7. Build, install, and run STS2 MCP or Profile-3 mod verification
+make mcp-install
+make mcp-test
+make mcp-play
+make mcp-verify-mods
 ```
 
 ### Hot Reloading (Dev)

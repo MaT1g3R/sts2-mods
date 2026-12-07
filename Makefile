@@ -37,7 +37,8 @@ STEAM_UPLOAD_TARGETS  := $(addprefix steam-upload-,$(MODS))
         steam-upload $(STEAM_UPLOAD_TARGETS) \
         bump bump-all \
         mcp-build mcp-build-server mcp-test mcp-install mcp-hot-deploy \
-        mcp-run mcp-play mcp-verify mcp-run-play mcp-run-verify
+        mcp-run mcp-play mcp-verify mcp-run-play mcp-run-verify \
+        mcp-verify-mods mcp-verify-mods-unit
 
 define REQUIRE_MOD
 	@if [ -z "$(MOD)" ]; then \
@@ -94,6 +95,8 @@ help:
 	@echo "  mcp-play                  Run sts2-mcp in fair-play HTTP mode (alias: mcp-run-play, default 127.0.0.1:49101)"
 	@echo "  mcp-verify                Run sts2-mcp in Profile-3 verify HTTP mode (alias: mcp-run-verify, default 127.0.0.1:49102)"
 	@echo "  mcp-run                   Run sts2-mcp using MCP_MODE=$(MCP_MODE) (play|verify)"
+	@echo "  mcp-verify-mods           Run Profile-3 automated mod verification suites"
+	@echo "  mcp-verify-mods-unit      Run offline unit tests for verify-suite MCP client"
 	@echo ""
 	@echo "Variables:"
 	@echo "  CONFIGURATION=$(CONFIGURATION)  Build configuration (Release or Debug)"
@@ -326,3 +329,9 @@ mcp-run-play: mcp-build-server
 
 mcp-run-verify: mcp-build-server
 	@"$(MCP_BIN)" --mode verify $(MCP_VERIFY_TRANSPORT_ARGS) $(MCP_ARGS)
+
+mcp-verify-mods-unit:
+	@python3 tools/sts2-mcp/verify-suite/run_suite.py --offline -v
+
+mcp-verify-mods: mcp-install
+	@python3 tools/sts2-mcp/verify-suite/run_suite.py $(if $(VERIFY_MODS),--mods $(VERIFY_MODS),) -v

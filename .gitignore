@@ -58,4 +58,8 @@ desktop.ini
 
 # Local planning docs
 docs/sts2-mcp-plan.md
+
+# Python bytecode
+__pycache__/
+*.py[cod]
 .omp

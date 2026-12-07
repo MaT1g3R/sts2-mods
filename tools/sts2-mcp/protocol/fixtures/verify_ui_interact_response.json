@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 204,
+  "result": {
+    "ok": true,
+    "action": "ui_interact:right_click",
+    "phase": "Submenu",
+    "subphase": "NRunHistory",
+    "quiescence_reason": "settled",
+    "settled": true,
+    "message": "Dispatched right_click at (320, 180)."
+  }
+}

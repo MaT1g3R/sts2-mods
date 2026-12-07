@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 201,
+  "method": "verify/console_exec",
+  "params": {
+    "command": "gold 100",
+    "await_task": true,
+    "timeout_ms": 5000
+  }
+}

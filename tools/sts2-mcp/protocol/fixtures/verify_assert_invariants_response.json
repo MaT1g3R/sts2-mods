@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 205,
+  "result": {
+    "passed": true,
+    "screen_violations": [],
+    "latest_bridge_error_seq": 0,
+    "bridge_errors": []
+  }
+}

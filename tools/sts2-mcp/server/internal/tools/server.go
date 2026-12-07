@@ -29,7 +29,8 @@ func BuildServer(
 	registerPlayTools(server, mode, client)
 	registerFairPlayResources(server, client)
 	if mode == protocol.ModeVerify {
-		registerVerifyTools(server, mgr, logReader)
+		registerVerifyTools(server, client, mgr, logReader)
+		registerVerifyResources(server, client, logReader)
 	}
 
 	return server, nil

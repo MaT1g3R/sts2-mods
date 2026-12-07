@@ -46,17 +46,24 @@ public static class ViewportCapture
                     throw new ArgumentException($"Node at path '{nodePath}' was not found.");
                 }
 
-                if (targetNode is Control control)
+                if (targetNode is not Control control)
                 {
-                    Rect2 globalRect = control.GetGlobalRect();
-                    int x = Math.Clamp((int)MathF.Floor(globalRect.Position.X), 0, Math.Max(0, image.GetWidth() - 1));
-                    int y = Math.Clamp((int)MathF.Floor(globalRect.Position.Y), 0, Math.Max(0, image.GetHeight() - 1));
-                    int w = Math.Clamp((int)MathF.Ceiling(globalRect.Size.X), 1, image.GetWidth() - x);
-                    int h = Math.Clamp((int)MathF.Ceiling(globalRect.Size.Y), 1, image.GetHeight() - y);
-                    Image cropped = image.GetRegion(new Rect2I(x, y, w, h));
-                    image.Dispose();
-                    image = cropped;
+                    throw new ArgumentException($"Node at path '{nodePath}' is a '{targetNode.GetType().Name}'; node_path cropping requires a Control.");
                 }
+
+                Rect2 globalRect = control.GetGlobalRect();
+                if (globalRect.Size.X <= 0f || globalRect.Size.Y <= 0f)
+                {
+                    throw new InvalidOperationException($"Control '{nodePath}' has zero-area rect {globalRect.Size}.");
+                }
+
+                int x = Math.Clamp((int)MathF.Floor(globalRect.Position.X), 0, Math.Max(0, image.GetWidth() - 1));
+                int y = Math.Clamp((int)MathF.Floor(globalRect.Position.Y), 0, Math.Max(0, image.GetHeight() - 1));
+                int w = Math.Clamp((int)MathF.Ceiling(globalRect.Size.X), 1, image.GetWidth() - x);
+                int h = Math.Clamp((int)MathF.Ceiling(globalRect.Size.Y), 1, image.GetHeight() - y);
+                Image cropped = image.GetRegion(new Rect2I(x, y, w, h));
+                image.Dispose();
+                image = cropped;
             }
 
             byte[] png = image.SavePngToBuffer();

@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": 203,
+  "method": "verify/inspect_scene_tree",
+  "params": {
+    "root_path": "/root",
+    "type_filter": "NRunHistory",
+    "max_depth": 12,
+    "include_rects": true,
+    "include_text": true,
+    "max_nodes": 200
+  }
+}

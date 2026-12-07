@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Saves;
 using Sts2McpBridge.Config;
 using Sts2McpBridge.Ipc;
 using Sts2McpBridge.Runtime;
+using Sts2McpBridge.Verify;
 
 namespace Sts2McpBridge;
 
@@ -70,8 +71,10 @@ public static class Sts2McpBridgeEntry
                 harmony.PatchAll(typeof(Sts2McpBridgeEntry).Assembly);
                 if (config.Mode == BridgeMode.Verify)
                 {
+                    VerifyErrorBuffer.Start();
                     VerifyProfileGuard.Apply(harmony);
                     VerifyDailyUploadGuard.Apply(harmony);
+                    VerifySaveRunTracePatch.Apply(harmony);
                 }
                 _harmony = harmony;
 
@@ -115,6 +118,12 @@ public static class Sts2McpBridgeEntry
     private static void ShutdownInternal(bool quiet)
     {
         bool hadState = _config != null || _harmony != null || _pump != null || _ipcServer != null;
+
+        try { VerifyDiagnosticsService.Shutdown(); } catch (Exception ex) { Log.Error($"[{ModId}] Diagnostics shutdown error: {ex.Message}"); }
+        try { VerifyCheatActions.Shutdown(); } catch (Exception ex) { Log.Error($"[{ModId}] Cheat actions shutdown error: {ex.Message}"); }
+        try { DevConsoleBridge.Shutdown(); } catch (Exception ex) { Log.Error($"[{ModId}] DevConsole shutdown error: {ex.Message}"); }
+        try { VerifySnapshotService.Clear(); } catch (Exception ex) { Log.Error($"[{ModId}] Snapshot cleanup error: {ex.Message}"); }
+        try { VerifyErrorBuffer.Stop(); } catch (Exception ex) { Log.Error($"[{ModId}] Error buffer shutdown error: {ex.Message}"); }
 
         try { _ipcServer?.Dispose(); } catch (Exception ex) { Log.Error($"[{ModId}] IPC shutdown error: {ex.Message}"); }
         _ipcServer = null;

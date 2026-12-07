@@ -231,6 +231,131 @@
       "modes": ["play", "verify"],
       "requires_auth": true,
       "requires_profile_3": false
+    },
+    "verify/console_exec": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/console_list_commands": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/console_complete": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/setup_scenario": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/modify_player": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/modify_cards": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/modify_relics_potions": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/modify_powers": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/jump": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/combat_control": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/set_speed": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/unlock_progress": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/inspect_rng": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/save_snapshot": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/load_snapshot": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/inspect_state_full": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/inspect_scene_tree": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/read_node_property": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/ui_interact": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/inspect_mods": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/inspect_harmony_patches": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/hot_reload": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/event_trace": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/assert_invariants": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
+    },
+    "verify/read_bridge_errors": {
+      "modes": ["verify"],
+      "requires_auth": true,
+      "requires_profile_3": true
     }
   },
   "mcp_resources": [
@@ -240,5 +365,10 @@
     "sts2://state/deck",
     "sts2://knowledge/formulas",
     "sts2://knowledge/acts"
+  ],
+  "verify_mcp_resources": [
+    "sts2://dev/state/full",
+    "sts2://dev/mods",
+    "sts2://dev/logs/tail"
   ]
 }

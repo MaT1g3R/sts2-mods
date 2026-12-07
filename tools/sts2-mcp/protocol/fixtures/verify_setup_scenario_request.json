@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": 202,
+  "method": "verify/setup_scenario",
+  "params": {
+    "character": "IRONCLAD",
+    "mode": "standard",
+    "ascension": 0,
+    "seed": "VERIFYSEED01",
+    "fast_mode": "instant",
+    "unlock_all": true,
+    "relics": ["PEN_NIB"],
+    "deck_add": ["INFLAME"],
+    "potions": ["FIRE_POTION"],
+    "gold": 250,
+    "hp": 60,
+    "encounter_or_event": "JAW_WORM_BASIC",
+    "wait_for_idle": true,
+    "timeout_ms": 20000,
+    "include_state": false
+  }
+}

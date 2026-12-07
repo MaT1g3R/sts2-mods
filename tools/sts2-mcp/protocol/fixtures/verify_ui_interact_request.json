@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 204,
+  "method": "verify/ui_interact",
+  "params": {
+    "action": "right_click",
+    "node_path": "/root/Game/RootSceneContainer/MainMenu/SubmenuStack/RunHistory/Floor1",
+    "wait_for_idle": true,
+    "timeout_ms": 5000,
+    "include_state": false
+  }
+}

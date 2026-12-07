@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": 202,
+  "result": {
+    "ok": true,
+    "seed": "VERIFYSEED01",
+    "character": "IRONCLAD",
+    "mode": "standard",
+    "ascension": 0,
+    "applied_steps": [
+      "unlock_all",
+      "fast_mode:instant",
+      "start_run",
+      "gold:250",
+      "hp:60",
+      "relic:PEN_NIB",
+      "deck_add:INFLAME",
+      "potion:FIRE_POTION",
+      "enter_encounter:JAW_WORM_BASIC"
+    ]
+  }
+}

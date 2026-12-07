@@ -8,10 +8,16 @@ import (
 )
 
 type ReadLogsInput struct {
-	SinceCursor string `json:"since_cursor,omitempty" jsonschema:"Byte-offset cursor returned by a previous dev_read_logs call."`
-	LevelFilter string `json:"level_filter,omitempty" jsonschema:"Filter log lines by level: INFO, WARN, or ERROR."`
-	Regex       string `json:"regex,omitempty" jsonschema:"Optional Go regular expression to match against log lines."`
-	MaxLines    int    `json:"max_lines,omitempty" jsonschema:"Maximum number of lines to return (default 200, max 2000)."`
+	SinceCursor         string `json:"since_cursor,omitempty" jsonschema:"Byte-offset cursor returned by a previous dev_read_logs call."`
+	LevelFilter         string `json:"level_filter,omitempty" jsonschema:"Filter log lines by level: INFO, WARN, or ERROR."`
+	Regex               string `json:"regex,omitempty" jsonschema:"Optional Go regular expression to match against log lines."`
+	MaxLines            int    `json:"max_lines,omitempty" jsonschema:"Maximum number of lines to return (default 200, max 2000)."`
+	IncludeBridgeErrors bool   `json:"include_bridge_errors,omitempty" jsonschema:"Also opportunistically query in-memory bridge WARN/ERROR entries when STS2 is connected."`
+}
+
+type ReadLogsOutput struct {
+	*launcher.LogResult
+	BridgeErrors any `json:"bridge_errors,omitempty"`
 }
 
 type LaunchGameInput struct {
@@ -29,11 +35,11 @@ type RestartGameInput struct {
 	WaitForMainMenuMs int      `json:"wait_for_main_menu_ms,omitempty" jsonschema:"Milliseconds to wait for main menu after relaunch (default 30000)."`
 }
 
-func registerVerifyTools(server *mcp.Server, mgr *launcher.Manager, logReader *launcher.LogReader) {
+func registerVerifyTools(server *mcp.Server, client launcher.BridgeClient, mgr *launcher.Manager, logReader *launcher.LogReader) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "dev_read_logs",
 		Description: "[verify] Tail and filter Slay the Spire 2's godot.log out-of-process (works even when STS2 is stopped or crashed).",
-	}, func(_ context.Context, _ *mcp.CallToolRequest, in ReadLogsInput) (*mcp.CallToolResult, *launcher.LogResult, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ReadLogsInput) (*mcp.CallToolResult, *ReadLogsOutput, error) {
 		res, err := logReader.Read(launcher.LogQuery{
 			SinceCursor: in.SinceCursor,
 			LevelFilter: in.LevelFilter,
@@ -43,7 +49,17 @@ func registerVerifyTools(server *mcp.Server, mgr *launcher.Manager, logReader *l
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, res, nil
+		out := &ReadLogsOutput{LogResult: res}
+		if in.IncludeBridgeErrors && client != nil {
+			var bridgeErrs map[string]any
+			if callErr := client.Call(ctx, "verify/read_bridge_errors", map[string]any{
+				"min_level":   in.LevelFilter,
+				"max_entries": in.MaxLines,
+			}, &bridgeErrs); callErr == nil {
+				out.BridgeErrors = bridgeErrs
+			}
+		}
+		return nil, out, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -82,4 +98,6 @@ func registerVerifyTools(server *mcp.Server, mgr *launcher.Manager, logReader *l
 		}
 		return nil, res, nil
 	})
+
+	registerVerifyDevTools(server, client, logReader)
 }

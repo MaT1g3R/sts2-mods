@@ -149,12 +149,7 @@ func TestVerifyModeExposesLifecycleAndLogTools(t *testing.T) {
 	}
 	slices.Sort(names)
 
-	want := append(phase1FairPlayToolsSorted(),
-		"dev_launch_game",
-		"dev_read_logs",
-		"dev_restart_game",
-		"dev_shutdown_game",
-	)
+	want := append(phase1FairPlayToolsSorted(), phase2VerifyToolsSorted()...)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
 		t.Fatalf("verify mode tools=%v, want %v", names, want)

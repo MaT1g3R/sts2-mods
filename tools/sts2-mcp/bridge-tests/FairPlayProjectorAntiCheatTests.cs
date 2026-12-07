@@ -167,13 +167,25 @@ public sealed class FairPlayProjectorAntiCheatTests
     public void BridgeSourceNeverCallsMarkDebugToolUsedOrDebugCheats()
     {
         string bridgeDir = Path.Combine(TestPaths.RepoRoot, "tools", "sts2-mcp", "bridge");
+        string verifyDir = Path.Combine(bridgeDir, "Verify") + Path.DirectorySeparatorChar;
+        string objDir = Path.Combine(bridgeDir, "obj") + Path.DirectorySeparatorChar;
+        string binDir = Path.Combine(bridgeDir, "bin") + Path.DirectorySeparatorChar;
         string[] csFiles = Directory.GetFiles(bridgeDir, "*.cs", SearchOption.AllDirectories);
         Assert.NotEmpty(csFiles);
 
         foreach (string file in csFiles)
         {
+            if (file.StartsWith(objDir, StringComparison.OrdinalIgnoreCase) ||
+                file.StartsWith(binDir, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             string source = File.ReadAllText(file);
-            Assert.DoesNotContain("MarkDebugToolUsed", source, StringComparison.Ordinal);
+            if (!file.StartsWith(verifyDir, StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.DoesNotContain("MarkDebugToolUsed", source, StringComparison.Ordinal);
+            }
             Assert.DoesNotContain("CardCmd.AutoPlay", source, StringComparison.Ordinal);
             Assert.DoesNotContain("CardSelectorStack", source, StringComparison.Ordinal);
         }

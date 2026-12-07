@@ -130,3 +130,26 @@ internal static class VerifyDailyUploadGuard
         return true;
     }
 }
+
+internal static class VerifySaveRunTracePatch
+{
+    public static MethodInfo? ResolveTargetMethod() =>
+        AccessTools.Method(
+            typeof(RunSaveManager),
+            nameof(RunSaveManager.SaveRun),
+            new[] { typeof(SerializableRun), typeof(bool) });
+
+    public static void Apply(Harmony harmony)
+    {
+        MethodInfo target = ResolveTargetMethod()
+            ?? throw new MissingMethodException(typeof(RunSaveManager).FullName, nameof(RunSaveManager.SaveRun));
+        MethodInfo postfix = AccessTools.Method(typeof(VerifySaveRunTracePatch), nameof(SaveRunPostfix))
+            ?? throw new MissingMethodException(typeof(VerifySaveRunTracePatch).FullName, nameof(SaveRunPostfix));
+        harmony.Patch(target, postfix: new HarmonyMethod(postfix));
+    }
+
+    public static void SaveRunPostfix(SerializableRun save, bool isMultiplayer)
+    {
+        Verify.VerifyDiagnosticsService.OnSaveRunObserved(save, isMultiplayer);
+    }
+}

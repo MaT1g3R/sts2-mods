@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 205,
+  "method": "verify/assert_invariants",
+  "params": {
+    "check_screen_invariants": true,
+    "since_bridge_error_seq": 0
+  }
+}

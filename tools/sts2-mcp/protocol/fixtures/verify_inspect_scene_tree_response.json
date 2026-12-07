@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": 203,
+  "result": {
+    "root_path": "/root",
+    "visited_count": 42,
+    "truncated": false,
+    "matches": [
+      {
+        "path": "/root/Game/RootSceneContainer/MainMenu/SubmenuStack/RunHistory",
+        "name": "RunHistory",
+        "type": "NRunHistory",
+        "full_type": "MegaCrit.Sts2.Core.Nodes.Screens.RunHistoryScreen.NRunHistory",
+        "visible": true,
+        "visible_in_tree": true
+      }
+    ]
+  }
+}

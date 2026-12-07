@@ -118,7 +118,10 @@ public sealed class BridgeRouter
             {
                 "system/status" => RpcResponse.Ok(request.Id, await _statusHandler(ct).ConfigureAwait(false)),
                 "verify/shutdown" => await HandleVerifyShutdownAsync(request, ct).ConfigureAwait(false),
-                _ => (_pump != null
+                _ => (_pump != null && method.StartsWith("verify/", StringComparison.Ordinal)
+                        ? await Phase2RouterHandlers.TryHandleAsync(method, request, _pump, ct).ConfigureAwait(false)
+                        : null)
+                    ?? (_pump != null
                         ? await Phase1RouterHandlers.TryHandleAsync(method, request, _pump, _mode, ct).ConfigureAwait(false)
                         : null)
                     ?? RpcResponse.Fail(

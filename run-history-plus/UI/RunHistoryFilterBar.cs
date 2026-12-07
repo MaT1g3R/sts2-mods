@@ -824,6 +824,11 @@ internal sealed class RunHistoryFilterBar
             return Task.CompletedTask;
         }
 
+        if (_isEnumerating && _chunkCache.FileCount == 0)
+        {
+            return Task.CompletedTask;
+        }
+
         if (index < 0 || index >= runNames.Count)
         {
             Log.Error($"[RunHistoryPlus] Invalid run index {index}, valid range is 0-{runNames.Count - 1}");
@@ -852,6 +857,11 @@ internal sealed class RunHistoryFilterBar
         if (!_isQueryScanning)
         {
             _skeletonOverlay?.Show(progressText: null);
+        }
+
+        if (index >= _chunkCache.FileCount)
+        {
+            _chunkCache.SetFileList(runNames, preserveMatchingCache: true);
         }
 
         return LoadUrgentAndApplyAsync(index, fileName, openGen, selGen, openToken);

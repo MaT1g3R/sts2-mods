@@ -66,37 +66,30 @@ make mcp-run MCP_MODE=verify MCP_STDIO=1
 
 ## MCP Client Configurations
 
-After running `make mcp-install`, configure your client with stdio (recommended when launching on demand) or Streamable HTTP (when running `make mcp-play` / `make mcp-verify`).
+After running `make mcp-install`, configure **one** server entry per workflow—either `sts2-play` (37 fair-play tools) **or** `sts2-verify` (62 tools, a strict superset of `sts2-play`). Avoid enabling both simultaneously in the same host session, as that duplicates all 37 `play` tools (99 tools loaded upfront) and wastes prompt context. Toggle servers at conversation boundaries rather than mid-conversation to preserve provider prompt caches.
 
 ### Antigravity (`~/.gemini/antigravity/mcp_config.json`)
 
-Stdio (`play` and `verify`):
+Stdio (choose `play` for runs, or swap `"--mode", "play"` for `"--mode", "verify"` when developing/testing mods):
 
 ```json
 {
   "mcpServers": {
-    "sts2-play": {
+    "sts2": {
       "command": "~/.local/bin/sts2-mcp",
       "args": ["--mode", "play"]
-    },
-    "sts2-verify": {
-      "command": "~/.local/bin/sts2-mcp",
-      "args": ["--mode", "verify"]
     }
   }
 }
 ```
 
-Streamable HTTP (pair with `make mcp-play` / `make mcp-verify`):
+Streamable HTTP (pair with `make mcp-play` on `49101` or `make mcp-verify` on `49102`):
 
 ```json
 {
   "mcpServers": {
-    "sts2-play": {
+    "sts2": {
       "serverUrl": "http://127.0.0.1:49101"
-    },
-    "sts2-verify": {
-      "serverUrl": "http://127.0.0.1:49102"
     }
   }
 }
@@ -105,13 +98,13 @@ Streamable HTTP (pair with `make mcp-play` / `make mcp-verify`):
 ### Claude Code (`~/.claude.json` or `.mcp.json`)
 
 ```bash
-# Stdio servers
-claude mcp add sts2-play -- ~/.local/bin/sts2-mcp --mode play
-claude mcp add sts2-verify -- ~/.local/bin/sts2-mcp --mode verify
+# Stdio (enable one mode per project/session)
+claude mcp add sts2 -- ~/.local/bin/sts2-mcp --mode play
+# Or for Profile-3 mod development/testing:
+claude mcp add sts2 -- ~/.local/bin/sts2-mcp --mode verify
 
-# Streamable HTTP servers (when make mcp-play / make mcp-verify are running)
-claude mcp add --transport http sts2-play http://127.0.0.1:49101
-claude mcp add --transport http sts2-verify http://127.0.0.1:49102
+# Streamable HTTP (when make mcp-play / make mcp-verify is running)
+claude mcp add --transport http sts2 http://127.0.0.1:49101
 ```
 
 ### Cursor (`.cursor/mcp.json`)
@@ -119,19 +112,25 @@ claude mcp add --transport http sts2-verify http://127.0.0.1:49102
 ```json
 {
   "mcpServers": {
-    "sts2-play": {
+    "sts2": {
       "command": "~/.local/bin/sts2-mcp",
       "args": ["--mode", "play"]
-    },
-    "sts2-verify": {
-      "command": "~/.local/bin/sts2-mcp",
-      "args": ["--mode", "verify"]
     }
   }
 }
 ```
 
-For Streamable HTTP in Cursor, substitute `"url": "http://127.0.0.1:49101"` or `"url": "http://127.0.0.1:49102"`.
+Switch `--args` to `["--mode", "verify"]` for Profile-3 testing, or use Streamable HTTP via `"url": "http://127.0.0.1:49101"` / `"http://127.0.0.1:49102"`.
+
+## Context, Caching & Code-Mode Best Practices
+
+- **Static Capabilities & Caching Hints**: Tool and resource lists never mutate within a running `sts2-mcp` process (`tools.listChanged: false`, `resources.listChanged: false`), and `tools/list`, `resources/list`, and `sts2://knowledge/*` responses carry private session cache TTL hints (`ttlMs: 3600000`), while live state resources (`sts2://state/*`, `sts2://dev/*`) advertise `ttlMs: 0`.
+- **Detail Levels & Compact Action Loops**:
+  - Pass `detail: "names"` or `"summary"` on `lookup_catalogue`, and `detail: "paths"` or `"summary"` on `dev_inspect_scene_tree`, to keep large queries compact.
+  - Pass `include_state: false` on mutating calls inside multi-step chains when intermediate state snapshots are not needed.
+  - `capture_screenshot` omits inline base64 `ImageContent` by default whenever `output_path` is provided (`return_base64` defaults to `false`).
+- **Typed Code-Mode Wrapper Generation**: Tools declare structured `outputSchema` definitions alongside `inputSchema` so programmatic tool-calling hosts can generate typed stubs without falling back to untyped `any` extraction.
+- **Per-Call Authorisation for `verify` Mode**: Every tool publishes `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint: false`). Because `sts2-verify` exposes process lifecycle controls (`dev_launch_game`, `dev_shutdown_game`, `dev_restart_game`), hot reload (`dev_hot_reload`), file writes (`output_path`), and arbitrary `dev_console_exec`, sandboxed code-mode hosts should deny network access and apply per-call or scoped approval to destructive/mutating tools.
 
 ## Automated Mod Verification Suite (`verify-suite/`)
 

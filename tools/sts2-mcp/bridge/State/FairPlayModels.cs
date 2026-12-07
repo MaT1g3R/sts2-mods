@@ -136,7 +136,8 @@ public sealed record RelicSnapshot(
     [property: JsonPropertyName("rarity")] string Rarity,
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("counter")] int? Counter,
-    [property: JsonPropertyName("description")] string Description);
+    [property: JsonPropertyName("description")] string Description,
+    [property: JsonPropertyName("hover_tips")] IReadOnlyList<HoverTipSnapshot>? HoverTips = null);
 
 public sealed record PotionSnapshot(
     [property: JsonPropertyName("slot_index")] int SlotIndex,

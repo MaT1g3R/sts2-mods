@@ -8,6 +8,7 @@ using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
 using Sts2McpBridge.Config;
 using Sts2McpBridge.Ipc;
+using Sts2McpBridge.State;
 using Sts2McpBridge.Verify;
 using Xunit;
 
@@ -109,6 +110,18 @@ public sealed class Phase2VerifyTests
         using JsonDocument doc = JsonDocument.Parse(json);
         Assert.Equal(0, doc.RootElement.GetProperty("count").GetInt32());
         Assert.Empty(doc.RootElement.GetProperty("methods").EnumerateArray());
+    }
+
+    [Fact]
+    public void RelicSnapshotSerializesHoverTipsWhenPresent()
+    {
+        var tips = new[] { new HoverTipSnapshot("RelicStats", "Relic Stats", "Strength gained: 3", false, null) };
+        var relic = new RelicSnapshot("RELIC.SHURIKEN", "SHURIKEN", "Shuriken", "Uncommon", "Normal", null, "Every 3 attacks...", tips);
+        string json = JsonSerializer.Serialize(relic, ProtocolJson.Options);
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement tipsEl = doc.RootElement.GetProperty("hover_tips");
+        Assert.Equal(1, tipsEl.GetArrayLength());
+        Assert.Equal("Strength gained: 3", tipsEl[0].GetProperty("description").GetString());
     }
 
     private static async Task<ConnectionSession> AuthenticateAsync(BridgeRouter router, string token)

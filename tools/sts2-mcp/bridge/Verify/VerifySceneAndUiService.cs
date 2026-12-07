@@ -53,11 +53,12 @@ public static class VerifySceneAndUiService
             ? rootWindow
             : rootWindow.GetNodeOrNull(rootPath) ?? throw new ArgumentException($"SceneTree node '{rootPath}' was not found.");
 
-        int depthLimit = Math.Clamp(maxDepth ?? 12, 1, 64);
-        int nodeLimit = Math.Clamp(maxNodes ?? 500, 1, 5000);
         string? tf = string.IsNullOrWhiteSpace(typeFilter) ? null : typeFilter.Trim();
         string? nf = string.IsNullOrWhiteSpace(nameFilter) ? null : nameFilter.Trim();
         bool filtered = tf != null || nf != null;
+        int depthLimit = Math.Clamp(maxDepth ?? 12, 1, 64);
+        int defaultLimit = filtered ? 5000 : 500;
+        int nodeLimit = Math.Clamp(maxNodes ?? defaultLimit, 1, 15000);
 
         int visited = 0;
         bool truncated = false;
@@ -238,12 +239,7 @@ public static class VerifySceneAndUiService
                 case "hover":
                 {
                     Vector2 pos = ResolveTargetPosition(root, req.NodePath, req.Position);
-                    var motion = new InputEventMouseMotion
-                    {
-                        Position = pos,
-                        GlobalPosition = pos,
-                    };
-                    viewport.PushInput(motion);
+                    PushMouseMotionEvent(viewport, pos);
                     return $"Dispatched hover at ({pos.X:0.#}, {pos.Y:0.#}).";
                 }
 
@@ -327,9 +323,20 @@ public static class VerifySceneAndUiService
         string label)
     {
         Vector2 pos = ResolveTargetPosition(root, nodePath, position);
+        PushMouseMotionEvent(viewport, pos);
         PushMouseButtonEvent(viewport, pos, button, pressed: true);
         PushMouseButtonEvent(viewport, pos, button, pressed: false);
         return $"Dispatched {label} at ({pos.X:0.#}, {pos.Y:0.#}).";
+    }
+
+    private static void PushMouseMotionEvent(Viewport viewport, Vector2 pos)
+    {
+        var motion = new InputEventMouseMotion
+        {
+            Position = pos,
+            GlobalPosition = pos,
+        };
+        viewport.PushInput(motion, inLocalCoords: true);
     }
 
     private static void PushMouseButtonEvent(Viewport viewport, Vector2 pos, MouseButton button, bool pressed)
@@ -342,7 +349,7 @@ public static class VerifySceneAndUiService
             GlobalPosition = pos,
             ButtonMask = pressed ? (MouseButtonMask)(1 << ((int)button - 1)) : 0,
         };
-        viewport.PushInput(ev);
+        viewport.PushInput(ev, inLocalCoords: true);
     }
 
     private static string ExecuteTypeText(Window root, Viewport viewport, string? nodePath, string text, bool submit)
@@ -491,8 +498,7 @@ public static class VerifySceneAndUiService
             throw new ArgumentException($"Node '{nodePath}' is a '{node.GetType().Name}', not a Control.");
         }
 
-        Rect2 rect = control.GetGlobalRect();
-        return rect.GetCenter();
+        return control.GetGlobalTransformWithCanvas() * (control.Size * 0.5f);
     }
 
     private static object BuildFlatNodeSummary(Node node, bool includeRects, bool includeText)

@@ -659,22 +659,40 @@ public static class RoomOverlayActions
 
             if (top is NGameOverScreen gameOverScreen)
             {
-                return await pump.InvokeAsync(() =>
+                long deadlineMs = System.Environment.TickCount64 + Math.Clamp(p.TimeoutMs, 1000, 10000);
+                while (true)
                 {
-                    NClickableControl? mainMenuBtn = gameOverScreen.GetNodeOrNull<NClickableControl>("%MainMenuButton");
-                    if (mainMenuBtn != null && mainMenuBtn.Visible && mainMenuBtn.IsEnabled)
+                    string? clicked = await pump.InvokeAsync<string?>(() =>
                     {
-                        mainMenuBtn.ForceClick();
-                        return "Clicked Main Menu on NGameOverScreen.";
-                    }
-                    NClickableControl? continueBtn = gameOverScreen.GetNodeOrNull<NClickableControl>("%ContinueButton");
-                    if (continueBtn != null && continueBtn.Visible && continueBtn.IsEnabled)
+                        if (!GodotObject.IsInstanceValid(gameOverScreen) || NOverlayStack.Instance?.Peek() != gameOverScreen)
+                        {
+                            return "NGameOverScreen closed before button click.";
+                        }
+                        NClickableControl? mainMenuBtn = gameOverScreen.GetNodeOrNull<NClickableControl>("%MainMenuButton");
+                        if (mainMenuBtn != null && mainMenuBtn.Visible && mainMenuBtn.IsEnabled)
+                        {
+                            mainMenuBtn.ForceClick();
+                            return "Clicked Main Menu on NGameOverScreen.";
+                        }
+                        NClickableControl? continueBtn = gameOverScreen.GetNodeOrNull<NClickableControl>("%ContinueButton");
+                        if (continueBtn != null && continueBtn.Visible && continueBtn.IsEnabled)
+                        {
+                            continueBtn.ForceClick();
+                            return "Clicked Continue on NGameOverScreen.";
+                        }
+                        return null;
+                    }, ct).ConfigureAwait(false);
+
+                    if (clicked != null)
                     {
-                        continueBtn.ForceClick();
-                        return "Clicked Continue on NGameOverScreen.";
+                        return clicked;
                     }
-                    throw new InvalidActionException("No enabled Continue or Main Menu button on NGameOverScreen.");
-                }, ct).ConfigureAwait(false);
+                    if (System.Environment.TickCount64 >= deadlineMs)
+                    {
+                        throw new InvalidActionException("No enabled Continue or Main Menu button on NGameOverScreen.");
+                    }
+                    await Task.Delay(100, ct).ConfigureAwait(false);
+                }
             }
 
             if (top is NSimpleCardSelectScreen simpleScreen)

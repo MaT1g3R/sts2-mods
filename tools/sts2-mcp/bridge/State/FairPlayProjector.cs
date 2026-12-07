@@ -358,9 +358,14 @@ public static class FairPlayProjector
 
         if (relicIds != null)
         {
+            RunState? runState = RunManager.Instance?.DebugOnlyGetState();
+            Player? me = runState != null ? LocalContext.GetMe(runState) : null;
             foreach (string rawId in relicIds)
             {
-                RelicModel? relic = Knowledge.ModelLookupHelper.FindRelic(rawId);
+                RelicModel? relic = me?.Relics.FirstOrDefault(r =>
+                    string.Equals(r.Id.ToString(), rawId.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.Id.Entry, rawId.Trim(), StringComparison.OrdinalIgnoreCase))
+                    ?? Knowledge.ModelLookupHelper.FindRelic(rawId);
                 if (relic == null)
                 {
                     continue;
@@ -638,6 +643,20 @@ public static class FairPlayProjector
 
     private static RelicSnapshot ProjectRelic(RelicModel relic)
     {
+        HoverTipSnapshot[]? hoverTips = null;
+        try
+        {
+            hoverTips = relic.HoverTips.Select(ConvertHoverTip).ToArray();
+            if (hoverTips.Length == 0)
+            {
+                hoverTips = null;
+            }
+        }
+        catch
+        {
+            hoverTips = null;
+        }
+
         return new RelicSnapshot(
             Id: relic.Id.ToString(),
             Entry: relic.Id.Entry,
@@ -645,7 +664,8 @@ public static class FairPlayProjector
             Rarity: relic.Rarity.ToString(),
             Status: relic.Status.ToString(),
             Counter: relic.ShowCounter ? relic.DisplayAmount : null,
-            Description: SafeLocText(relic.DynamicDescription));
+            Description: SafeLocText(relic.DynamicDescription),
+            HoverTips: hoverTips);
     }
 
     private static PotionSnapshot?[] ProjectPotions(Player me)

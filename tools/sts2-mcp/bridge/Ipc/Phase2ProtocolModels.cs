@@ -295,13 +295,16 @@ public sealed class InspectSceneTreeParams
     public int? MaxDepth { get; set; }
 
     [JsonPropertyName("include_rects")]
-    public bool IncludeRects { get; set; } = true;
+    public bool? IncludeRects { get; set; }
 
     [JsonPropertyName("include_text")]
     public bool IncludeText { get; set; } = true;
 
     [JsonPropertyName("max_nodes")]
     public int? MaxNodes { get; set; }
+
+    [JsonPropertyName("detail")]
+    public string? Detail { get; set; }
 }
 
 public sealed class ReadNodePropertyParams

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Godot;
@@ -42,9 +43,10 @@ public static class VerifySceneAndUiService
         string? typeFilter,
         string? nameFilter,
         int? maxDepth,
-        bool includeRects,
+        bool? includeRects,
         bool includeText,
-        int? maxNodes)
+        int? maxNodes,
+        string? detail = null)
     {
         NGame game = NGame.Instance ?? throw new InvalidOperationException("NGame.Instance is unavailable.");
         Window rootWindow = game.GetTree()?.Root ?? throw new InvalidOperationException("SceneTree root is unavailable.");
@@ -52,6 +54,15 @@ public static class VerifySceneAndUiService
         Node startNode = string.IsNullOrWhiteSpace(rootPath)
             ? rootWindow
             : rootWindow.GetNodeOrNull(rootPath) ?? throw new ArgumentException($"SceneTree node '{rootPath}' was not found.");
+
+        string detailLevel = NormalizeSceneDetail(detail);
+        bool effectiveRects = detailLevel switch
+        {
+            "paths" => false,
+            "summary" => includeRects ?? false,
+            _ => includeRects ?? true,
+        };
+        bool effectiveText = detailLevel != "paths" && includeText;
 
         string? tf = string.IsNullOrWhiteSpace(typeFilter) ? null : typeFilter.Trim();
         string? nf = string.IsNullOrWhiteSpace(nameFilter) ? null : nameFilter.Trim();
@@ -65,7 +76,7 @@ public static class VerifySceneAndUiService
 
         if (filtered)
         {
-            var matches = new List<object>();
+            var matches = new List<SceneTreeNodeDto>();
             CollectFiltered(startNode, 0);
             return new
             {
@@ -93,7 +104,7 @@ public static class VerifySceneAndUiService
 
                 if (typeMatches && nameMatches)
                 {
-                    matches.Add(BuildFlatNodeSummary(node, includeRects, includeText));
+                    matches.Add(BuildNodeSummary(node, detailLevel, effectiveRects, effectiveText, children: null));
                 }
 
                 if (depth >= depthLimit)
@@ -113,7 +124,7 @@ public static class VerifySceneAndUiService
             }
         }
 
-        object tree = BuildTreeNode(startNode, 0);
+        SceneTreeNodeDto tree = BuildTreeNode(startNode, 0);
         return new
         {
             root_path = startNode.GetPath().ToString(),
@@ -122,10 +133,10 @@ public static class VerifySceneAndUiService
             tree,
         };
 
-        object BuildTreeNode(Node node, int depth)
+        SceneTreeNodeDto BuildTreeNode(Node node, int depth)
         {
             visited++;
-            var children = new List<object>();
+            var children = new List<SceneTreeNodeDto>();
             if (depth < depthLimit)
             {
                 foreach (Node child in node.GetChildren())
@@ -139,8 +150,23 @@ public static class VerifySceneAndUiService
                 }
             }
 
-            return BuildTreeNodeSummary(node, includeRects, includeText, children);
+            return BuildNodeSummary(node, detailLevel, effectiveRects, effectiveText, children);
         }
+    }
+
+    internal static string NormalizeSceneDetail(string? rawDetail)
+    {
+        if (string.IsNullOrWhiteSpace(rawDetail))
+        {
+            return "full";
+        }
+        return rawDetail.Trim().ToLowerInvariant() switch
+        {
+            "paths" => "paths",
+            "summary" => "summary",
+            "full" => "full",
+            _ => throw new ArgumentException($"Unsupported inspect_scene_tree detail level '{rawDetail}'. Expected paths, summary, or full.", nameof(rawDetail)),
+        };
     }
 
     public static object ReadNodeProperty(string nodePath, IReadOnlyList<string> memberNames)
@@ -501,35 +527,65 @@ public static class VerifySceneAndUiService
         return control.GetGlobalTransformWithCanvas() * (control.Size * 0.5f);
     }
 
-    private static object BuildFlatNodeSummary(Node node, bool includeRects, bool includeText)
+    private sealed record SceneTreeNodeDto
     {
-        return new
-        {
-            path = node.GetPath().ToString(),
-            name = node.Name.ToString(),
-            type = node.GetType().Name,
-            full_type = node.GetType().FullName,
-            visible = (node as CanvasItem)?.Visible ?? true,
-            visible_in_tree = (node as CanvasItem)?.IsVisibleInTree() ?? true,
-            is_enabled = ReadIsEnabled(node),
-            global_rect = includeRects ? ReadRectDto(node) : null,
-            text = includeText ? ReadNodeText(node) : null,
-        };
+        [JsonPropertyName("path")]
+        public string Path { get; init; } = string.Empty;
+
+        [JsonPropertyName("name")]
+        public string Name { get; init; } = string.Empty;
+
+        [JsonPropertyName("type")]
+        public string Type { get; init; } = string.Empty;
+
+        [JsonPropertyName("full_type")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? FullType { get; init; }
+
+        [JsonPropertyName("visible")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Visible { get; init; }
+
+        [JsonPropertyName("visible_in_tree")]
+        public bool VisibleInTree { get; init; }
+
+        [JsonPropertyName("is_enabled")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? IsEnabled { get; init; }
+
+        [JsonPropertyName("global_rect")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public object? GlobalRect { get; init; }
+
+        [JsonPropertyName("text")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Text { get; init; }
+
+        [JsonPropertyName("children")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<SceneTreeNodeDto>? Children { get; init; }
     }
 
-    private static object BuildTreeNodeSummary(Node node, bool includeRects, bool includeText, List<object> children)
+    private static SceneTreeNodeDto BuildNodeSummary(
+        Node node,
+        string detailLevel,
+        bool includeRects,
+        bool includeText,
+        IReadOnlyList<SceneTreeNodeDto>? children)
     {
-        return new
+        bool isPaths = detailLevel == "paths";
+        return new SceneTreeNodeDto
         {
-            path = node.GetPath().ToString(),
-            name = node.Name.ToString(),
-            type = node.GetType().Name,
-            visible = (node as CanvasItem)?.Visible ?? true,
-            visible_in_tree = (node as CanvasItem)?.IsVisibleInTree() ?? true,
-            is_enabled = ReadIsEnabled(node),
-            global_rect = includeRects ? ReadRectDto(node) : null,
-            text = includeText ? ReadNodeText(node) : null,
-            children,
+            Path = node.GetPath().ToString(),
+            Name = node.Name.ToString(),
+            Type = node.GetType().Name,
+            FullType = detailLevel == "full" ? node.GetType().FullName : null,
+            Visible = isPaths ? null : ((node as CanvasItem)?.Visible ?? true),
+            VisibleInTree = (node as CanvasItem)?.IsVisibleInTree() ?? true,
+            IsEnabled = isPaths ? null : ReadIsEnabled(node),
+            GlobalRect = includeRects ? ReadRectDto(node) : null,
+            Text = includeText ? ReadNodeText(node) : null,
+            Children = children,
         };
     }
 

@@ -164,7 +164,7 @@ internal static class Phase1RouterHandlers
     {
         CatalogueRequestParams p = DeserializeRequired<CatalogueRequestParams>(req.Params);
         CatalogueResult res = await pump.InvokeAsync(
-            () => CatalogueService.Lookup(new CatalogueQueryParams(p.Category, p.Id, p.Query, p.IncludeUpgraded, p.Limit)),
+            () => CatalogueService.Lookup(new CatalogueQueryParams(p.Category, p.Id, p.Query, p.IncludeUpgraded, p.Limit, p.Detail)),
             ct).ConfigureAwait(false);
         return RpcResponse.Ok(req.Id, res);
     }

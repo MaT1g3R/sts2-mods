@@ -14,7 +14,8 @@ public sealed record CatalogueQueryParams(
     string? Id = null,
     string? Query = null,
     bool IncludeUpgraded = false,
-    int Limit = 100);
+    int Limit = 100,
+    string? Detail = null);
 
 public sealed record CatalogueEntryDto
 {
@@ -28,39 +29,51 @@ public sealed record CatalogueEntryDto
     public string Name { get; init; } = string.Empty;
 
     [JsonPropertyName("description")]
-    public string Description { get; init; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; init; }
 
     [JsonPropertyName("type")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Type { get; init; }
 
     [JsonPropertyName("rarity")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Rarity { get; init; }
 
     [JsonPropertyName("target_type")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetType { get; init; }
 
     [JsonPropertyName("energy_cost")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? EnergyCost { get; init; }
 
     [JsonPropertyName("star_cost")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? StarCost { get; init; }
 
     [JsonPropertyName("keywords")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Keywords { get; init; }
 
     [JsonPropertyName("max_hp")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? MaxHp { get; init; }
 
     [JsonPropertyName("starting_gold")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? StartingGold { get; init; }
 
     [JsonPropertyName("starting_deck")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? StartingDeck { get; init; }
 
     [JsonPropertyName("starting_relics")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? StartingRelics { get; init; }
 
     [JsonPropertyName("upgraded")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CatalogueUpgradedCardDto? Upgraded { get; init; }
 }
 
@@ -101,6 +114,7 @@ public static class CatalogueService
         }
 
         string category = query.Category.Trim().ToLowerInvariant();
+        string detail = NormalizeDetail(query.Detail);
         int limit = query.Limit <= 0 ? 100 : Math.Min(query.Limit, 500);
 
         List<CatalogueEntryDto> all = category switch
@@ -122,7 +136,46 @@ public static class CatalogueService
         return new CatalogueResult(
             Category: category,
             TotalMatching: all.Count,
-            Entries: all.Take(limit).ToArray());
+            Entries: all.Take(limit).Select(e => ApplyDetail(e, detail)).ToArray());
+    }
+
+    internal static string NormalizeDetail(string? rawDetail)
+    {
+        if (string.IsNullOrWhiteSpace(rawDetail))
+        {
+            return "full";
+        }
+        return rawDetail.Trim().ToLowerInvariant() switch
+        {
+            "names" => "names",
+            "summary" => "summary",
+            "full" => "full",
+            _ => throw new ArgumentException($"Unsupported catalogue detail level '{rawDetail}'. Expected names, summary, or full.", nameof(rawDetail)),
+        };
+    }
+
+    internal static CatalogueEntryDto ApplyDetail(CatalogueEntryDto entry, string detail)
+    {
+        return detail switch
+        {
+            "names" => new CatalogueEntryDto
+            {
+                Id = entry.Id,
+                Entry = entry.Entry,
+                Name = entry.Name,
+            },
+            "summary" => new CatalogueEntryDto
+            {
+                Id = entry.Id,
+                Entry = entry.Entry,
+                Name = entry.Name,
+                Type = entry.Type,
+                Rarity = entry.Rarity,
+                EnergyCost = entry.EnergyCost,
+                StarCost = entry.StarCost,
+            },
+            _ => entry,
+        };
     }
 
     private static List<CatalogueEntryDto> QueryCards(CatalogueQueryParams query)

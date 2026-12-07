@@ -124,6 +124,57 @@ public sealed class Phase2VerifyTests
         Assert.Equal("Strength gained: 3", tipsEl[0].GetProperty("description").GetString());
     }
 
+    [Fact]
+    public void CatalogueDetailProjectionOmitsNullFieldsForNamesAndSummary()
+    {
+        var full = new Sts2McpBridge.Knowledge.CatalogueEntryDto
+        {
+            Id = "CARD.BASH",
+            Entry = "BASH",
+            Name = "Bash",
+            Description = "Deal 8 damage. Apply 2 Vulnerable.",
+            Type = "Attack",
+            Rarity = "Basic",
+            EnergyCost = "2",
+            StarCost = -1,
+            Keywords = new[] { "Exhaust" },
+        };
+
+        var namesOnly = Sts2McpBridge.Knowledge.CatalogueService.ApplyDetail(full, "names");
+        string namesJson = JsonSerializer.Serialize(namesOnly, ProtocolJson.Options);
+        using (JsonDocument namesDoc = JsonDocument.Parse(namesJson))
+        {
+            Assert.Equal("CARD.BASH", namesDoc.RootElement.GetProperty("id").GetString());
+            Assert.False(namesDoc.RootElement.TryGetProperty("description", out _));
+            Assert.False(namesDoc.RootElement.TryGetProperty("rarity", out _));
+        }
+
+        var summary = Sts2McpBridge.Knowledge.CatalogueService.ApplyDetail(full, "summary");
+        string summaryJson = JsonSerializer.Serialize(summary, ProtocolJson.Options);
+        using (JsonDocument summaryDoc = JsonDocument.Parse(summaryJson))
+        {
+            Assert.Equal("Attack", summaryDoc.RootElement.GetProperty("type").GetString());
+            Assert.Equal("2", summaryDoc.RootElement.GetProperty("energy_cost").GetString());
+            Assert.False(summaryDoc.RootElement.TryGetProperty("description", out _));
+            Assert.False(summaryDoc.RootElement.TryGetProperty("keywords", out _));
+        }
+
+        Assert.Throws<ArgumentException>(() => Sts2McpBridge.Knowledge.CatalogueService.NormalizeDetail("verbose"));
+    }
+
+    [Fact]
+    public void InspectSceneTreeParamsDeserializesDetailLevel()
+    {
+        InspectSceneTreeParams? p = JsonSerializer.Deserialize<InspectSceneTreeParams>(
+            """{"type_filter":"Button","detail":"paths","include_rects":false}""",
+            ProtocolJson.Options);
+        Assert.NotNull(p);
+        Assert.Equal("paths", p!.Detail);
+        Assert.False(p.IncludeRects);
+        Assert.Equal("paths", VerifySceneAndUiService.NormalizeSceneDetail(p.Detail));
+        Assert.Throws<ArgumentException>(() => VerifySceneAndUiService.NormalizeSceneDetail("unknown"));
+    }
+
     private static async Task<ConnectionSession> AuthenticateAsync(BridgeRouter router, string token)
     {
         var session = new ConnectionSession();

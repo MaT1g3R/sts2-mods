@@ -61,6 +61,9 @@ public sealed record CatalogueRequestParams
 
     [JsonPropertyName("limit")]
     public int Limit { get; init; } = 100;
+
+    [JsonPropertyName("detail")]
+    public string? Detail { get; init; }
 }
 
 public sealed record ActsRequestParams

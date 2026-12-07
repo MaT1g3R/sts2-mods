@@ -237,7 +237,7 @@ internal static class Phase2RouterHandlers
     {
         InspectSceneTreeParams p = DeserializeOptional<InspectSceneTreeParams>(req.Params);
         object res = await pump.InvokeAsync(
-            () => VerifySceneAndUiService.InspectSceneTree(p.RootPath, p.TypeFilter, p.NameFilter, p.MaxDepth, p.IncludeRects, p.IncludeText, p.MaxNodes),
+            () => VerifySceneAndUiService.InspectSceneTree(p.RootPath, p.TypeFilter, p.NameFilter, p.MaxDepth, p.IncludeRects, p.IncludeText, p.MaxNodes, p.Detail),
             ct).ConfigureAwait(false);
         return RpcResponse.Ok(req.Id, res);
     }

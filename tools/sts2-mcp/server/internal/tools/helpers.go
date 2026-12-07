@@ -20,16 +20,21 @@ type ActionWaitInput struct {
 	IncludeState *bool `json:"include_state,omitempty" jsonschema:"Include projected fair-play game state in the result (default true)."`
 }
 
-func addForwardedTool[In any](
+func addForwardedTool[In, Out any](
 	server *mcp.Server,
 	name string,
+	title string,
 	description string,
 	method string,
+	annotations *mcp.ToolAnnotations,
 	client launcher.BridgeClient,
 ) {
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        name,
-		Description: description,
+		Name:         name,
+		Title:        title,
+		Description:  description,
+		Annotations:  annotations,
+		OutputSchema: outputSchemaFor[Out](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, map[string]any, error) {
 		var out map[string]any
 		if err := client.Call(ctx, method, in, &out); err != nil {
@@ -62,7 +67,7 @@ type HoverTipsInput struct {
 type CaptureScreenshotInput struct {
 	NodePath     string `json:"node_path,omitempty" jsonschema:"Verify-mode only Godot scene tree node path to crop. Forbidden in play mode."`
 	OutputPath   string `json:"output_path,omitempty" jsonschema:"Optional file path to write the captured PNG image to."`
-	ReturnBase64 *bool  `json:"return_base64,omitempty" jsonschema:"Include inline base64 ImageContent in the MCP response (default true)."`
+	ReturnBase64 *bool  `json:"return_base64,omitempty" jsonschema:"Include inline base64 ImageContent in the MCP response (default true, or false when output_path is set)."`
 }
 
 type screenshotBridgeParams struct {
@@ -77,17 +82,19 @@ type screenshotBridgeResult struct {
 }
 
 func registerStateTools(server *mcp.Server, mode protocol.Mode, client launcher.BridgeClient) {
-	addForwardedTool[EmptyInput](server, "get_game_state", "Get the current fair-play redacted game state, active phase, player stats, combat/room/overlay/modal info.", "state/get", client)
-	addForwardedTool[WaitForStateInput](server, "wait_for_state", "Wait until the game reaches quiescence or matches a target phase or condition.", "state/wait", client)
-	addForwardedTool[EmptyInput](server, "get_deck", "Get all cards in the player's master deck for the current run.", "state/deck", client)
-	addForwardedTool[CombatPilesInput](server, "get_combat_piles", "Get combat piles; DrawPile is always fairly sorted matching STS2's deck/pile viewer.", "state/combat_piles", client)
-	addForwardedTool[EmptyInput](server, "get_map", "Get the current act map, visible node types, travelable coordinates, and edges without peeking unrevealed outcomes.", "state/map", client)
-	addForwardedTool[EmptyInput](server, "get_relics_and_potions", "Get current relics, potion belt slots, counters, and usage availability.", "state/relics_potions", client)
-	addForwardedTool[HoverTipsInput](server, "get_hover_tips", "Resolve STS2 keyword and model hover tips for cards, relics, potions, powers, or keywords.", "state/hover_tips", client)
+	addForwardedTool[EmptyInput, GameStateOutput](server, "get_game_state", "Get Game State", "Get the current fair-play redacted game state, active phase, player stats, combat/room/overlay/modal info.", "state/get", readOnlyAnnotations("Get Game State"), client)
+	addForwardedTool[WaitForStateInput, GameStateOutput](server, "wait_for_state", "Wait for Game State", "Wait until the game reaches quiescence or matches a target phase or condition.", "state/wait", readOnlyAnnotations("Wait for Game State"), client)
+	addForwardedTool[EmptyInput, DeckOutput](server, "get_deck", "Get Master Deck", "Get all cards in the player's master deck for the current run.", "state/deck", readOnlyAnnotations("Get Master Deck"), client)
+	addForwardedTool[CombatPilesInput, CombatPilesOutput](server, "get_combat_piles", "Get Combat Piles", "Get combat piles; DrawPile is always fairly sorted matching STS2's deck/pile viewer.", "state/combat_piles", readOnlyAnnotations("Get Combat Piles"), client)
+	addForwardedTool[EmptyInput, MapOutput](server, "get_map", "Get Act Map", "Get the current act map, visible node types, travelable coordinates, and edges without peeking unrevealed outcomes.", "state/map", readOnlyAnnotations("Get Act Map"), client)
+	addForwardedTool[EmptyInput, RelicsAndPotionsOutput](server, "get_relics_and_potions", "Get Relics and Potions", "Get current relics (including hover_tips), potion belt slots, counters, and usage availability.", "state/relics_potions", readOnlyAnnotations("Get Relics and Potions"), client)
+	addForwardedTool[HoverTipsInput, HoverTipsOutput](server, "get_hover_tips", "Get Hover Tips", "Resolve STS2 keyword and model hover tips for cards, relics, potions, powers, or keywords.", "state/hover_tips", readOnlyAnnotations("Get Hover Tips"), client)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "capture_screenshot",
-		Description: "Capture the current game viewport as a PNG image. Supports output_path and return_base64; node_path is strictly forbidden in play mode.",
+		Title:       "Capture Game Screenshot",
+		Description: "Capture the current game viewport as a PNG image. Supports output_path and return_base64 (defaults to false when output_path is set); node_path is strictly forbidden in play mode.",
+		Annotations: actionAnnotations("Capture Game Screenshot"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in CaptureScreenshotInput) (*mcp.CallToolResult, any, error) {
 		if mode == protocol.ModePlay && strings.TrimSpace(in.NodePath) != "" {
 			return nil, nil, fmt.Errorf("ERR_MODE_FORBIDDEN: parameter 'node_path' for capture_screenshot is forbidden in 'play' mode")
@@ -121,7 +128,7 @@ func registerStateTools(server *mcp.Server, mode protocol.Mode, client launcher.
 			&mcp.TextContent{Text: string(metaJSON)},
 		}
 
-		returnBase64 := true
+		returnBase64 := strings.TrimSpace(in.OutputPath) == ""
 		if in.ReturnBase64 != nil {
 			returnBase64 = *in.ReturnBase64
 		}

@@ -38,7 +38,9 @@ type RestartGameInput struct {
 func registerVerifyTools(server *mcp.Server, client launcher.BridgeClient, mgr *launcher.Manager, logReader *launcher.LogReader) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "dev_read_logs",
+		Title:       "Read STS2 Logs",
 		Description: "[verify] Tail and filter Slay the Spire 2's godot.log out-of-process (works even when STS2 is stopped or crashed).",
+		Annotations: readOnlyAnnotations("Read STS2 Logs"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ReadLogsInput) (*mcp.CallToolResult, *ReadLogsOutput, error) {
 		res, err := logReader.Read(launcher.LogQuery{
 			SinceCursor: in.SinceCursor,
@@ -64,7 +66,9 @@ func registerVerifyTools(server *mcp.Server, client launcher.BridgeClient, mgr *
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "dev_launch_game",
+		Title:       "Launch STS2 Verify Instance",
 		Description: "[verify] Launch Slay the Spire 2 in verify mode (Profile 3 locked, DailyRunUtility.UploadScore suppressed) and wait for main menu readiness.",
+		Annotations: actionAnnotations("Launch STS2 Verify Instance"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in LaunchGameInput) (*mcp.CallToolResult, *launcher.LaunchResult, error) {
 		res, err := mgr.Launch(ctx, in.ExtraArgs, in.WaitForMainMenuMs)
 		if err != nil {
@@ -75,7 +79,9 @@ func registerVerifyTools(server *mcp.Server, client launcher.BridgeClient, mgr *
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "dev_shutdown_game",
+		Title:       "Shut Down STS2 Instance",
 		Description: "[verify] Safely shut down the running STS2 instance on Godot's main thread via NGame.Instance.Quit(), falling back to SIGTERM/SIGKILL if hung.",
+		Annotations: destructiveAnnotations("Shut Down STS2 Instance"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ShutdownGameInput) (*mcp.CallToolResult, *launcher.ShutdownResult, error) {
 		save := true
 		if in.SaveBeforeQuit != nil {
@@ -90,7 +96,9 @@ func registerVerifyTools(server *mcp.Server, client launcher.BridgeClient, mgr *
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "dev_restart_game",
+		Title:       "Restart STS2 Verify Instance",
 		Description: "[verify] Cleanly shut down and relaunch Slay the Spire 2 in verify mode while keeping this MCP server connected.",
+		Annotations: destructiveAnnotations("Restart STS2 Verify Instance"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in RestartGameInput) (*mcp.CallToolResult, *launcher.RestartResult, error) {
 		res, err := mgr.Restart(ctx, in.ExtraArgs, in.WaitForMainMenuMs)
 		if err != nil {

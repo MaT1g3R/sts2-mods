@@ -11,6 +11,7 @@ type LookupCatalogueInput struct {
 	Query           string `json:"query,omitempty" jsonschema:"Optional case-insensitive substring search across ID and localized title."`
 	IncludeUpgraded bool   `json:"include_upgraded,omitempty" jsonschema:"For cards, include upgraded title, energy cost, keywords, and description."`
 	Limit           int    `json:"limit,omitempty" jsonschema:"Maximum entries to return (default 100, max 500)."`
+	Detail          string `json:"detail,omitempty" jsonschema:"Response detail level: names (id/entry/name only), summary (compact stats), or full (default full)."`
 }
 
 type LookupActsInput struct {
@@ -35,9 +36,9 @@ type PreviewCombatCalculationInput struct {
 }
 
 func registerKnowledgeTools(server *mcp.Server, client launcher.BridgeClient) {
-	addForwardedTool[LookupCatalogueInput](server, "lookup_catalogue", "Query all STS2 ModelDb entries (cards incl. upgraded, powers, relics, potions, enchantments, afflictions, orbs, characters, modifiers, events, ancients) including loaded mods.", "knowledge/catalogue", client)
-	addForwardedTool[LookupActsInput](server, "lookup_acts_and_encounters", "Inspect static ActModel weak/regular/elite/boss encounter pools, events, and ancients.", "knowledge/acts", client)
-	addForwardedTool[LookupMonsterMovesetInput](server, "lookup_monster_moveset", "Inspect canonical monster state machine states, intents, cooldowns, and branch weights without touching live RNG.", "knowledge/monster_moveset", client)
-	addForwardedTool[EmptyInput](server, "get_game_formulas", "Get the exact STS2 Hook pipelines for damage, block, HP loss, and combat energy cost.", "knowledge/formulas", client)
-	addForwardedTool[PreviewCombatCalculationInput](server, "preview_combat_calculation", "Run a read-only live combat calculation preview through STS2 Hook pipelines with per-modifier step breakdown.", "knowledge/preview_combat", client)
+	addForwardedTool[LookupCatalogueInput, CatalogueOutput](server, "lookup_catalogue", "Lookup STS2 Model Catalogue", "Query all STS2 ModelDb entries (cards incl. upgraded, powers, relics, potions, enchantments, afflictions, orbs, characters, modifiers, events, ancients) including loaded mods.", "knowledge/catalogue", readOnlyAnnotations("Lookup STS2 Model Catalogue"), client)
+	addForwardedTool[LookupActsInput, ActsAndEncountersOutput](server, "lookup_acts_and_encounters", "Lookup Acts & Encounters", "Inspect static ActModel weak/regular/elite/boss encounter pools, events, and ancients.", "knowledge/acts", readOnlyAnnotations("Lookup Acts & Encounters"), client)
+	addForwardedTool[LookupMonsterMovesetInput, MonsterMovesetOutput](server, "lookup_monster_moveset", "Lookup Monster Moveset", "Inspect canonical monster state machine states, intents, cooldowns, and branch weights without touching live RNG.", "knowledge/monster_moveset", readOnlyAnnotations("Lookup Monster Moveset"), client)
+	addForwardedTool[EmptyInput, FormulasOutput](server, "get_game_formulas", "Get Game Formulas", "Get the exact STS2 Hook pipelines for damage, block, HP loss, and combat energy cost.", "knowledge/formulas", readOnlyAnnotations("Get Game Formulas"), client)
+	addForwardedTool[PreviewCombatCalculationInput, CombatPreviewOutput](server, "preview_combat_calculation", "Preview Combat Calculation", "Run a read-only live combat calculation preview through STS2 Hook pipelines with per-modifier step breakdown.", "knowledge/preview_combat", readOnlyAnnotations("Preview Combat Calculation"), client)
 }

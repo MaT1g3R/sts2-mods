@@ -21,7 +21,9 @@ type ConnectionStatusOutput struct {
 func registerPlayTools(server *mcp.Server, mode protocol.Mode, client launcher.BridgeClient) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_connection_status",
+		Title:       "Get Bridge Connection Status",
 		Description: "Check STS2 bridge connectivity, running mode (play|verify), active profile ID, game version, deferred startup readiness, and loaded mod summary.",
+		Annotations: readOnlyAnnotations("Get Bridge Connection Status"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ ConnectionStatusInput) (*mcp.CallToolResult, ConnectionStatusOutput, error) {
 		status, err := client.Status(ctx)
 		if err != nil {

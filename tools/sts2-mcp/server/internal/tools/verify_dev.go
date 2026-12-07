@@ -121,7 +121,8 @@ type DevInspectSceneTreeInput struct {
 	MaxDepth     *int   `json:"max_depth,omitempty" jsonschema:"Maximum traversal depth (default 12, max 64)."`
 	IncludeRects *bool  `json:"include_rects,omitempty" jsonschema:"Include Control.GetGlobalRect() bounds (default true)."`
 	IncludeText  *bool  `json:"include_text,omitempty" jsonschema:"Include label/input text (default true)."`
-	MaxNodes     *int   `json:"max_nodes,omitempty" jsonschema:"Maximum nodes visited (default 500, max 5000)."`
+	MaxNodes     *int   `json:"max_nodes,omitempty" jsonschema:"Maximum nodes visited (default 500 unfiltered or 5000 filtered, max 15000)."`
+	Detail       string `json:"detail,omitempty" jsonschema:"Node detail level: paths (path/name/type/visible_in_tree only), summary (omits full_type and global_rect unless include_rects=true), or full (default full)."`
 }
 
 type DevReadNodePropertyInput struct {
@@ -170,37 +171,40 @@ type DevAssertInvariantsInput struct {
 }
 
 func registerVerifyDevTools(server *mcp.Server, client launcher.BridgeClient, logReader *launcher.LogReader) {
-	addForwardedTool[DevConsoleExecInput](server, "dev_console_exec", "[verify] Execute any STS2 DevConsole command (including mod commands) on Profile 3.", "verify/console_exec", client)
-	addForwardedTool[EmptyInput](server, "dev_console_list_commands", "[verify] List all registered STS2 and mod DevConsole commands.", "verify/console_list_commands", client)
-	addForwardedTool[DevConsoleCompleteInput](server, "dev_console_complete", "[verify] Autocomplete a partial STS2 DevConsole command or argument.", "verify/console_complete", client)
+	addForwardedTool[DevConsoleExecInput, DevConsoleExecOutput](server, "dev_console_exec", "Execute DevConsole Command", "[verify] Execute any STS2 DevConsole command (including mod commands) on Profile 3.", "verify/console_exec", destructiveAnnotations("Execute DevConsole Command"), client)
+	addForwardedTool[EmptyInput, DevConsoleCommandsOutput](server, "dev_console_list_commands", "List DevConsole Commands", "[verify] List all registered STS2 and mod DevConsole commands.", "verify/console_list_commands", readOnlyAnnotations("List DevConsole Commands"), client)
+	addForwardedTool[DevConsoleCompleteInput, DevConsoleCompleteOutput](server, "dev_console_complete", "Autocomplete DevConsole Command", "[verify] Autocomplete a partial STS2 DevConsole command or argument.", "verify/console_complete", readOnlyAnnotations("Autocomplete DevConsole Command"), client)
 
-	addForwardedTool[DevSetupScenarioInput](server, "dev_setup_scenario", "[verify] Start a deterministic Profile 3 test scenario (character, mode, seed, relics, deck, potions, gold, HP, encounter/event).", "verify/setup_scenario", client)
-	addForwardedTool[DevModifyPlayerInput](server, "dev_modify_player", "[verify] Mutate player gold, HP, max HP, block, energy, stars, or godmode on Profile 3.", "verify/modify_player", client)
-	addForwardedTool[DevModifyCardsInput](server, "dev_modify_cards", "[verify] Add, remove, upgrade, transform, enchant, afflict, or draw cards on Profile 3.", "verify/modify_cards", client)
-	addForwardedTool[DevModifyRelicsPotionsInput](server, "dev_modify_relics_potions", "[verify] Grant or remove relics and potions (including mod models) on Profile 3.", "verify/modify_relics_potions", client)
-	addForwardedTool[DevModifyPowersInput](server, "dev_modify_powers", "[verify] Apply, set, or remove powers on a combat creature on Profile 3.", "verify/modify_powers", client)
-	addForwardedTool[DevJumpInput](server, "dev_jump", "[verify] Jump to an encounter, event, ancient, room type, act, map coord, or main-menu submenu on Profile 3.", "verify/jump", client)
-	addForwardedTool[DevCombatControlInput](server, "dev_combat_control", "[verify] Kill enemies, win combat, win run, or die on Profile 3.", "verify/combat_control", client)
-	addForwardedTool[DevSetSpeedInput](server, "dev_set_speed", "[verify] Set STS2 animation speed (normal, fast, instant).", "verify/set_speed", client)
-	addForwardedTool[DevUnlockProgressInput](server, "dev_unlock_progress", "[verify] Unlock content, epochs, characters, or ascensions on Profile 3.", "verify/unlock_progress", client)
+	addForwardedTool[DevSetupScenarioInput, ActionOutcomeOutput](server, "dev_setup_scenario", "Setup Test Scenario", "[verify] Start a deterministic Profile 3 test scenario (character, mode, seed, relics, deck, potions, gold, HP, encounter/event).", "verify/setup_scenario", actionAnnotations("Setup Test Scenario"), client)
+	addForwardedTool[DevModifyPlayerInput, ActionOutcomeOutput](server, "dev_modify_player", "Modify Player Stats", "[verify] Mutate player gold, HP, max HP, block, energy, stars, or godmode on Profile 3.", "verify/modify_player", actionAnnotations("Modify Player Stats"), client)
+	addForwardedTool[DevModifyCardsInput, ActionOutcomeOutput](server, "dev_modify_cards", "Modify Cards in Piles", "[verify] Add, remove, upgrade, transform, enchant, afflict, or draw cards on Profile 3.", "verify/modify_cards", actionAnnotations("Modify Cards in Piles"), client)
+	addForwardedTool[DevModifyRelicsPotionsInput, ActionOutcomeOutput](server, "dev_modify_relics_potions", "Modify Relics or Potions", "[verify] Grant or remove relics and potions (including mod models) on Profile 3.", "verify/modify_relics_potions", actionAnnotations("Modify Relics or Potions"), client)
+	addForwardedTool[DevModifyPowersInput, ActionOutcomeOutput](server, "dev_modify_powers", "Modify Creature Powers", "[verify] Apply, set, or remove powers on a combat creature on Profile 3.", "verify/modify_powers", actionAnnotations("Modify Creature Powers"), client)
+	addForwardedTool[DevJumpInput, ActionOutcomeOutput](server, "dev_jump", "Jump to Encounter, Room, or Menu", "[verify] Jump to an encounter, event, ancient, room type, act, map coord, or main-menu submenu on Profile 3.", "verify/jump", actionAnnotations("Jump to Encounter, Room, or Menu"), client)
+	addForwardedTool[DevCombatControlInput, ActionOutcomeOutput](server, "dev_combat_control", "Control Combat Outcome", "[verify] Kill enemies, win combat, win run, or die on Profile 3.", "verify/combat_control", destructiveAnnotations("Control Combat Outcome"), client)
+	addForwardedTool[DevSetSpeedInput, DevSimpleOkOutput](server, "dev_set_speed", "Set Animation Speed", "[verify] Set STS2 animation speed (normal, fast, instant).", "verify/set_speed", actionAnnotations("Set Animation Speed"), client)
+	addForwardedTool[DevUnlockProgressInput, DevSimpleOkOutput](server, "dev_unlock_progress", "Unlock Profile 3 Progress", "[verify] Unlock content, epochs, characters, or ascensions on Profile 3.", "verify/unlock_progress", actionAnnotations("Unlock Profile 3 Progress"), client)
 
-	addForwardedTool[EmptyInput](server, "dev_inspect_rng", "[verify] Inspect RunState.Rng, PlayerRng, RelicGrabBag, and Odds state.", "verify/inspect_rng", client)
-	addForwardedTool[DevSaveSnapshotInput](server, "dev_save_snapshot", "[verify] Save an in-memory and temp-file SerializableRun snapshot for rapid A/B testing.", "verify/save_snapshot", client)
-	addForwardedTool[DevSnapshotInput](server, "dev_load_snapshot", "[verify] Restore a previously saved SerializableRun snapshot non-destructively (ShouldSave=false).", "verify/load_snapshot", client)
+	addForwardedTool[EmptyInput, DevInspectRngOutput](server, "dev_inspect_rng", "Inspect RNG & Odds", "[verify] Inspect RunState.Rng, PlayerRng, RelicGrabBag, and Odds state.", "verify/inspect_rng", readOnlyAnnotations("Inspect RNG & Odds"), client)
+	addForwardedTool[DevSaveSnapshotInput, DevSaveSnapshotOutput](server, "dev_save_snapshot", "Save Run Snapshot", "[verify] Save an in-memory and temp-file SerializableRun snapshot for rapid A/B testing.", "verify/save_snapshot", actionAnnotations("Save Run Snapshot"), client)
+	addForwardedTool[DevSnapshotInput, ActionOutcomeOutput](server, "dev_load_snapshot", "Load Run Snapshot", "[verify] Restore a previously saved SerializableRun snapshot non-destructively (ShouldSave=false).", "verify/load_snapshot", actionAnnotations("Load Run Snapshot"), client)
 
-	addForwardedTool[EmptyInput](server, "dev_inspect_state_full", "[verify] Inspect unredacted game state including true draw pile order, monster state machines, Crystal Sphere grid, ActionQueue, and RNG.", "verify/inspect_state_full", client)
-	addForwardedTool[DevInspectSceneTreeInput](server, "dev_inspect_scene_tree", "[verify] Walk Godot's SceneTree with type/name filters, global rects, visibility, and label text.", "verify/inspect_scene_tree", client)
-	addForwardedTool[DevReadNodePropertyInput](server, "dev_read_node_property", "[verify] Read C# properties/fields or Godot properties on any SceneTree node.", "verify/read_node_property", client)
-	addForwardedTool[DevUIInteractInput](server, "dev_ui_interact", "[verify] Drive arbitrary vanilla or mod UI controls (click, right_click, hover, type_text, press_key, scroll, drop_files).", "verify/ui_interact", client)
+	addForwardedTool[EmptyInput, DevInspectStateFullOutput](server, "dev_inspect_state_full", "Inspect Unredacted Game State", "[verify] Inspect unredacted game state including true draw pile order, monster state machines, Crystal Sphere grid, ActionQueue, and RNG.", "verify/inspect_state_full", readOnlyAnnotations("Inspect Unredacted Game State"), client)
+	addForwardedTool[DevInspectSceneTreeInput, DevSceneTreeOutput](server, "dev_inspect_scene_tree", "Inspect Godot SceneTree", "[verify] Walk Godot's SceneTree with type/name filters, detail levels, global rects, visibility, and label text.", "verify/inspect_scene_tree", readOnlyAnnotations("Inspect Godot SceneTree"), client)
+	addForwardedTool[DevReadNodePropertyInput, DevReadNodePropertyOutput](server, "dev_read_node_property", "Read SceneTree Node Property", "[verify] Read C# properties/fields or Godot properties on any SceneTree node.", "verify/read_node_property", readOnlyAnnotations("Read SceneTree Node Property"), client)
+	addForwardedTool[DevUIInteractInput, ActionOutcomeOutput](server, "dev_ui_interact", "Interact With UI Control", "[verify] Drive arbitrary vanilla or mod UI controls (click, right_click, hover, type_text, press_key, scroll, drop_files).", "verify/ui_interact", actionAnnotations("Interact With UI Control"), client)
 
-	addForwardedTool[EmptyInput](server, "dev_inspect_mods", "[verify] List ModManager mods and Sts2DevTools hot-reload generations/GC status.", "verify/inspect_mods", client)
-	addForwardedTool[DevInspectHarmonyPatchesInput](server, "dev_inspect_harmony_patches", "[verify] Enumerate Harmony patched methods and prefix/postfix/transpiler owners.", "verify/inspect_harmony_patches", client)
-	addForwardedTool[DevHotReloadInput](server, "dev_hot_reload", "[verify] Trigger Sts2DevTools hot reload for a specific mod or all dev-mods and check for new errors.", "verify/hot_reload", client)
-	addForwardedTool[DevEventTraceInput](server, "dev_event_trace", "[verify] Start, poll, or stop tracing CombatManager/RunManager/ActionExecutor/SaveRun events.", "verify/event_trace", client)
+	addForwardedTool[EmptyInput, DevInspectModsOutput](server, "dev_inspect_mods", "Inspect Loaded Mods & DevTools", "[verify] List ModManager mods and Sts2DevTools hot-reload generations/GC status.", "verify/inspect_mods", readOnlyAnnotations("Inspect Loaded Mods & DevTools"), client)
+	addForwardedTool[DevInspectHarmonyPatchesInput, DevInspectHarmonyPatchesOutput](server, "dev_inspect_harmony_patches", "Inspect Harmony Patches", "[verify] Enumerate Harmony patched methods and prefix/postfix/transpiler owners.", "verify/inspect_harmony_patches", readOnlyAnnotations("Inspect Harmony Patches"), client)
+	addForwardedTool[DevHotReloadInput, DevHotReloadOutput](server, "dev_hot_reload", "Trigger Sts2DevTools Hot Reload", "[verify] Trigger Sts2DevTools hot reload for a specific mod or all dev-mods and check for new errors.", "verify/hot_reload", destructiveAnnotations("Trigger Sts2DevTools Hot Reload"), client)
+	addForwardedTool[DevEventTraceInput, DevEventTraceOutput](server, "dev_event_trace", "Trace Combat/Run Events", "[verify] Start, poll, or stop tracing CombatManager/RunManager/ActionExecutor/SaveRun events.", "verify/event_trace", actionAnnotations("Trace Combat/Run Events"), client)
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "dev_assert_invariants",
-		Description: "[verify] Assert ScreenInvariants, ScreenInvariantMonitor, in-memory bridge errors, and optional godot.log error absence.",
+		Name:         "dev_assert_invariants",
+		Title:        "Assert Screen Invariants & Clean Logs",
+		Description:  "[verify] Assert ScreenInvariants, ScreenInvariantMonitor, in-memory bridge errors, and optional godot.log error absence.",
+		Annotations:  readOnlyAnnotations("Assert Screen Invariants & Clean Logs"),
+		OutputSchema: outputSchemaFor[DevAssertInvariantsOutput](),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in DevAssertInvariantsInput) (*mcp.CallToolResult, map[string]any, error) {
 		checkScreen := true
 		if in.CheckScreenInvariants != nil {

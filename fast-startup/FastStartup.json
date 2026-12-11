@@ -3,7 +3,7 @@
   "name": "Fast Startup",
   "author": "vmService",
   "description": "Optimises Slay the Spire 2 startup time (two-phase cloud save sync, metadata-based model cache init, deferred atlas/JIT prewarming, early main-menu preloading, instant main-menu reveal, and auto-creating override.cfg to disable Sentry).",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [],

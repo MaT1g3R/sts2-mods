@@ -368,6 +368,7 @@ public static class FormulaAndPreviewService
             props,
             dealer,
             card,
+            DamagePreviewTiming.Immediate,
             HpLossHookPhase.All,
             out IEnumerable<AbstractModel> modifiers);
 
@@ -387,10 +388,10 @@ public static class FormulaAndPreviewService
             }
         }
 
-        TracePhase("before_osty", (m, v) => m.ModifyHpLostBeforeOsty(target, v, props, dealer, card));
-        TracePhase("before_osty_late", (m, v) => m.ModifyHpLostBeforeOstyLate(target, v, props, dealer, card));
-        TracePhase("after_osty", (m, v) => m.ModifyHpLostAfterOsty(target, v, props, dealer, card));
-        TracePhase("after_osty_late", (m, v) => m.ModifyHpLostAfterOstyLate(target, v, props, dealer, card));
+        TracePhase("before_osty", (m, v) => m.ModifyHpLostBeforeOsty(target, v, props, dealer, card, DamagePreviewTiming.Immediate));
+        TracePhase("before_osty_late", (m, v) => m.ModifyHpLostBeforeOstyLate(target, v, props, dealer, card, DamagePreviewTiming.Immediate));
+        TracePhase("after_osty", (m, v) => m.ModifyHpLostAfterOsty(target, v, props, dealer, card, DamagePreviewTiming.Immediate));
+        TracePhase("after_osty_late", (m, v) => m.ModifyHpLostAfterOstyLate(target, v, props, dealer, card, DamagePreviewTiming.Immediate));
 
         return new CalculationBreakdownDto(
             BaseValue: baseHpLoss,

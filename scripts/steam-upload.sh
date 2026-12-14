@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
-# Shared Steam Workshop staging and upload script for all mods in this repo.
+# Shared Steam Workshop staging, compliance validation, and upload script for all mods in this repo.
 #
 # Usage:
-#   scripts/steam-upload.sh <mod-dir> [--stage-only] [--skip-build]
+#   scripts/steam-upload.sh <mod-dir> [--stage-only] [--skip-build] [--status]
 #
 # Environment variables:
 #   CONFIGURATION   Build configuration (default: Release)
@@ -23,11 +23,12 @@ CONFIGURATION=${CONFIGURATION:-Release}
 
 usage() {
 	cat >&2 <<'EOF'
-Usage: scripts/steam-upload.sh <mod-dir> [--stage-only] [--skip-build]
+Usage: scripts/steam-upload.sh <mod-dir> [--stage-only] [--skip-build] [--status]
 
 Options:
-  --stage-only   Build, test, and stage <mod-dir>/steam/content/ without uploading
+  --stage-only   Build, test, stage, and validate <mod-dir>/steam/content/ without uploading
   --skip-build   Skip running `make build-<mod>` (assumes mod is already built)
+  --status       Check Workshop submission review status via ModUploader
   -h, --help     Show this help message
 EOF
 }
@@ -40,6 +41,7 @@ fi
 MOD_ARG=""
 STAGE_ONLY=0
 SKIP_BUILD=0
+STATUS_ONLY=0
 
 for arg in "$@"; do
 	case "$arg" in
@@ -48,6 +50,9 @@ for arg in "$@"; do
 			;;
 		--skip-build)
 			SKIP_BUILD=1
+			;;
+		--status)
+			STATUS_ONLY=1
 			;;
 		-h|--help)
 			usage
@@ -89,6 +94,19 @@ fi
 if [ ! -d "$STEAM_DIR" ]; then
 	echo "Error: $MOD_NAME/steam/ does not exist." >&2
 	echo "Create $MOD_NAME/steam/ with workshop.json, steam_appid.txt, and image.png (< 1 MB) first." >&2
+	exit 1
+fi
+
+if [ "$STATUS_ONLY" -eq 1 ]; then
+	if ! command -v ModUploader >/dev/null 2>&1; then
+		echo "Error: 'ModUploader' was not found on PATH." >&2
+		exit 1
+	fi
+	cd "$STEAM_DIR"
+	if ModUploader --help 2>&1 | grep -qi 'status'; then
+		exec ModUploader status -w .
+	fi
+	echo "Error: Installed ModUploader does not advertise a 'status' command (check https://github.com/megacrit/sts2-mod-uploader for a newer build)." >&2
 	exit 1
 fi
 
@@ -167,6 +185,64 @@ elif grep -qE '"has_pck"[[:space:]]*:[[:space:]]*true' "$MANIFEST_PATH"; then
 	echo "Error: Manifest sets \"has_pck\": true, but $MOD_NAME/$MOD_ID.pck was not found." >&2
 	exit 1
 fi
+
+# Validate staged Workshop content against Mega Crit mod rules (Rules 1 & 3)
+python3 - "$CONTENT_DIR" "$MANIFEST_PATH" "$MOD_ID" <<'EOF'
+import json
+import os
+import sys
+
+content_dir, manifest_path, mod_id = sys.argv[1:4]
+
+prohibited_exts = {".exe", ".so", ".dylib", ".gdextension", ".sh", ".py", ".ps1", ".bat"}
+
+with open(manifest_path, "r", encoding="utf-8") as fh:
+    manifest = json.load(fh)
+
+extra_dlls = manifest.get("extra_dlls") or []
+extra_pcks = manifest.get("extra_pcks") or []
+
+if not isinstance(extra_dlls, list) or not all(isinstance(x, str) for x in extra_dlls):
+    raise SystemExit("Error: manifest 'extra_dlls' must be an array of file names.")
+if not isinstance(extra_pcks, list) or not all(isinstance(x, str) for x in extra_pcks):
+    raise SystemExit("Error: manifest 'extra_pcks' must be an array of file names.")
+
+staged_files = set()
+for root, _, files in os.walk(content_dir):
+    for name in files:
+        full_path = os.path.join(root, name)
+        rel_path = os.path.relpath(full_path, content_dir)
+        ext = os.path.splitext(name)[1].lower()
+        if ext in prohibited_exts:
+            raise SystemExit(f"Error: Prohibited binary/script '{rel_path}' found in {content_dir}.")
+        staged_files.add(rel_path)
+
+allowed_dlls = {f"{mod_id}.dll", *extra_dlls}
+allowed_pcks = {f"{mod_id}.pck", *extra_pcks}
+
+for rel in sorted(staged_files):
+    ext = os.path.splitext(rel)[1].lower()
+    if ext == ".dll" and rel not in allowed_dlls:
+        raise SystemExit(
+            f"Error: Undeclared DLL '{rel}' in {content_dir}. List it in 'extra_dlls' in {os.path.basename(manifest_path)} or remove it."
+        )
+    if ext == ".pck" and rel not in allowed_pcks:
+        raise SystemExit(
+            f"Error: Undeclared PCK '{rel}' in {content_dir}. List it in 'extra_pcks' in {os.path.basename(manifest_path)} or remove it."
+        )
+
+for declared in extra_dlls:
+    if "/" in declared or "\\" in declared or not declared.endswith(".dll"):
+        raise SystemExit(f"Error: Invalid 'extra_dlls' entry '{declared}'.")
+    if declared not in staged_files:
+        raise SystemExit(f"Error: Declared extra_dll '{declared}' is missing from {content_dir}.")
+
+for declared in extra_pcks:
+    if "/" in declared or "\\" in declared or not declared.endswith(".pck"):
+        raise SystemExit(f"Error: Invalid 'extra_pcks' entry '{declared}'.")
+    if declared not in staged_files:
+        raise SystemExit(f"Error: Declared extra_pck '{declared}' is missing from {content_dir}.")
+EOF
 
 if [ "$STAGE_ONLY" -eq 1 ]; then
 	echo "==> Stage-only complete. Contents of $CONTENT_DIR:"

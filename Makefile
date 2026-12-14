@@ -25,6 +25,7 @@ HOT_WATCH_TARGETS     := $(addprefix hot-watch-,$(MODS))
 HOT_DISABLE_TARGETS   := $(addprefix hot-disable-,$(MODS))
 STEAM_PREPARE_TARGETS := $(addprefix steam-prepare-,$(MODS))
 STEAM_UPLOAD_TARGETS  := $(addprefix steam-upload-,$(MODS))
+STEAM_STATUS_TARGETS  := $(addprefix steam-status-,$(MODS))
 
 .PHONY: help list versions \
         build build-all $(BUILD_TARGETS) \
@@ -35,6 +36,7 @@ STEAM_UPLOAD_TARGETS  := $(addprefix steam-upload-,$(MODS))
         hot-disable hot-disable-all $(HOT_DISABLE_TARGETS) \
         steam-prepare $(STEAM_PREPARE_TARGETS) \
         steam-upload $(STEAM_UPLOAD_TARGETS) \
+        steam-status $(STEAM_STATUS_TARGETS) \
         bump bump-all \
         mcp-build mcp-build-server mcp-test mcp-install mcp-hot-deploy \
         mcp-run mcp-play mcp-verify mcp-run-play mcp-run-verify \
@@ -70,6 +72,7 @@ help:
 	@echo "  hot-disable-<mod>     Remove a mod from Sts2DevTools/dev-mods/"
 	@echo "  steam-prepare-<mod>   Prepare/stage a Steam Workshop release for a mod"
 	@echo "  steam-upload-<mod>    Prepare and upload a mod to Steam Workshop"
+	@echo "  steam-status-<mod>    Check Steam Workshop review status via ModUploader"
 	@echo ""
 	@echo "Generic & aggregate targets:"
 	@echo "  build MOD=<mod>           Same as build-<mod>"
@@ -82,6 +85,7 @@ help:
 	@echo "  hot-disable-all           Remove all mods from dev-mods/"
 	@echo "  steam-prepare MOD=<mod>   Same as steam-prepare-<mod>"
 	@echo "  steam-upload MOD=<mod>    Same as steam-upload-<mod>"
+	@echo "  steam-status MOD=<mod>    Same as steam-status-<mod>"
 	@echo "  build-all                 Build and test all detected mods without deploying"
 	@echo "  deploy-all                Build, test, and deploy all detected mods"
 	@echo "  bump BUMP=<spec> MODS='...' Bump SemVer version for one or more mods (also accepts MOD=<mod>)"
@@ -236,6 +240,16 @@ steam-upload:
 
 $(STEAM_UPLOAD_TARGETS): steam-upload-%:
 	@CONFIGURATION="$(CONFIGURATION)" sh scripts/steam-upload.sh "$*"
+
+# ------------------------------------------------------------------------------
+# 4b. Check Steam Workshop review status for a mod
+# ------------------------------------------------------------------------------
+steam-status:
+	$(REQUIRE_MOD)
+	@$(MAKE) --no-print-directory steam-status-$(MOD)
+
+$(STEAM_STATUS_TARGETS): steam-status-%:
+	@CONFIGURATION="$(CONFIGURATION)" sh scripts/steam-upload.sh "$*" --status
 
 # ------------------------------------------------------------------------------
 # 5. Bump SemVer versions across manifests, .csproj files, and workshop metadata

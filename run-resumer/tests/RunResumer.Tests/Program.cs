@@ -3,7 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Runtime.Loader;
 using Godot;
 using HarmonyLib;
@@ -30,11 +35,13 @@ internal static class Program
 {
     public static int Main()
     {
-        TestLoaderIsolatedGetTypes();
+        RunArchiveStorage.SuppressGameLogging = true;
+        TestExtraDllsLoadOrderAndRule3Compliance();
         TestHarmonyPatchTargetsResolve();
         TestRoundTripAndCompression();
         TestShareExportImportAndValidation();
         TestStorageStatsAndPruneOldest();
+        TestModStorageMigrationZeroDataLoss();
         Console.WriteLine("ALL TESTS PASSED");
         return 0;
     }
@@ -45,39 +52,152 @@ internal static class Program
         protected override Assembly? Load(AssemblyName assemblyName) => null;
     }
 
-    private static void TestLoaderIsolatedGetTypes()
+    private sealed class FakeModStorageBackend : IModStorageBackend
     {
-        string? repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
-        string loaderOutDir = Path.Combine(repoRoot, "bin", "Release", "net9.0");
-        string loaderDll = Path.Combine(loaderOutDir, "RunResumer.dll");
-        Assert(File.Exists(loaderDll), $"Expected {loaderDll} to exist");
-        Assert(File.Exists(Path.Combine(loaderOutDir, "RunResumer.Core.dll")), "Expected RunResumer.Core.dll in loader output");
-        Assert(File.Exists(Path.Combine(loaderOutDir, "Google.Protobuf.dll")), "Expected Google.Protobuf.dll in loader output");
+        private readonly Dictionary<string, byte[]> _blobs = new(StringComparer.Ordinal);
 
-        // Verify RunResumer.dll has zero static reference to Google.Protobuf or RunResumer.Core
+        public int WriteBytesCalls { get; private set; }
+        public int WriteTextCalls { get; private set; }
+        public Func<string, byte[], bool>? ShouldFailWriteBytes { get; set; }
+        public Func<string, string, bool>? ShouldFailWriteText { get; set; }
+        public Func<string, byte[], byte[]>? CorruptReadBytes { get; set; }
+
+        public bool Exists(string name) => _blobs.ContainsKey(name);
+
+        public byte[]? ReadBytes(string name)
+        {
+            if (!_blobs.TryGetValue(name, out byte[]? data))
+            {
+                return null;
+            }
+
+            byte[] copy = (byte[])data.Clone();
+            return CorruptReadBytes != null ? CorruptReadBytes(name, copy) : copy;
+        }
+
+        public bool WriteBytes(string name, byte[] data)
+        {
+            WriteBytesCalls++;
+            if (ShouldFailWriteBytes?.Invoke(name, data) == true)
+            {
+                return false;
+            }
+
+            _blobs[name] = (byte[])data.Clone();
+            return true;
+        }
+
+        public string? ReadText(string name) =>
+            _blobs.TryGetValue(name, out byte[]? data) ? Encoding.UTF8.GetString(data) : null;
+
+        public bool WriteText(string name, string text)
+        {
+            WriteTextCalls++;
+            if (ShouldFailWriteText?.Invoke(name, text) == true)
+            {
+                return false;
+            }
+
+            _blobs[name] = Encoding.UTF8.GetBytes(text);
+            return true;
+        }
+
+        public bool Delete(string name) => _blobs.Remove(name);
+
+        public IReadOnlyList<string> List(string folder)
+        {
+            string prefix = folder + "/";
+            return _blobs.Keys
+                .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
+                .OrderBy(k => k, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        public byte[]? PeekRawBytes(string name) =>
+            _blobs.TryGetValue(name, out byte[]? data) ? (byte[])data.Clone() : null;
+
+        public void SeedRawBytes(string name, byte[] data) =>
+            _blobs[name] = (byte[])data.Clone();
+    }
+
+    private static string ResolveModProjectRoot()
+    {
+        DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "RunResumer.csproj")) &&
+                File.Exists(Path.Combine(dir.FullName, "RunResumer.json")))
+            {
+                return dir.FullName;
+            }
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate RunResumer project root from AppContext.BaseDirectory.");
+    }
+
+    private static void TestExtraDllsLoadOrderAndRule3Compliance()
+    {
+        string modRoot = ResolveModProjectRoot();
+        string config = AppContext.BaseDirectory.Contains($"{Path.DirectorySeparatorChar}Debug{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+            ? "Debug"
+            : "Release";
+        string outDir = Path.Combine(modRoot, "bin", config, "net9.0");
+        string mainDll = Path.Combine(outDir, "RunResumer.dll");
+        string protobufDll = Path.Combine(outDir, "Google.Protobuf.dll");
+        string manifestPath = Path.Combine(modRoot, "RunResumer.json");
+
+        Assert(File.Exists(mainDll), $"Expected {mainDll} to exist");
+        Assert(File.Exists(protobufDll), $"Expected {protobufDll} to exist");
+        Assert(!File.Exists(Path.Combine(outDir, "RunResumer.Core.dll")), "RunResumer.Core.dll must not exist in single-assembly build");
+        Assert(File.Exists(manifestPath), $"Expected {manifestPath} to exist");
+
+        JsonNode manifestNode = JsonNode.Parse(File.ReadAllText(manifestPath))!;
+        Assert(manifestNode["min_game_version"]?.GetValue<string>() == "v0.115.0", "RunResumer.json min_game_version must be v0.115.0");
+        string[] extraDlls = manifestNode["extra_dlls"]?.AsArray().Select(n => n!.GetValue<string>()).ToArray() ?? Array.Empty<string>();
+        Assert(extraDlls.SequenceEqual(new[] { "Google.Protobuf.dll" }), "RunResumer.json extra_dlls must declare [\"Google.Protobuf.dll\"]");
+
+        // Verify zero Rule 3 runtime loading / assembly resolution MemberRefs in RunResumer.dll
+        using (FileStream fs = File.OpenRead(mainDll))
+        using (PEReader peReader = new PEReader(fs))
+        {
+            MetadataReader md = peReader.GetMetadataReader();
+            foreach (MemberReferenceHandle handle in md.MemberReferences)
+            {
+                MemberReference mr = md.GetMemberReference(handle);
+                string memberName = md.GetString(mr.Name);
+                string parentName = mr.Parent.Kind == HandleKind.TypeReference
+                    ? md.GetString(md.GetTypeReference((TypeReferenceHandle)mr.Parent).Name)
+                    : string.Empty;
+
+                Assert(!(parentName == "Assembly" && memberName is "LoadFrom" or "LoadFile" or "Load"),
+                    $"Forbidden Assembly.{memberName} reference found in RunResumer.dll");
+                Assert(!(parentName == "AssemblyLoadContext" && memberName is "LoadFromAssemblyPath" or "LoadFromStream" or "add_Resolving"),
+                    $"Forbidden AssemblyLoadContext.{memberName} reference found in RunResumer.dll");
+                Assert(!(parentName == "ProjectSettings" && memberName == "LoadResourcePack"),
+                    "Forbidden ProjectSettings.LoadResourcePack reference found in RunResumer.dll");
+                Assert(!(parentName == "AppDomain" && memberName == "add_AssemblyResolve"),
+                    "Forbidden AppDomain.add_AssemblyResolve reference found in RunResumer.dll");
+            }
+        }
+
+        // Simulate STS2 ModManager: load extra_dlls first into the ALC, then RunResumer.dll, then GetTypes()
         IsolatedModLoadContext alc = new IsolatedModLoadContext();
-        Assembly loaded = alc.LoadFromAssemblyPath(loaderDll);
-        string[] referenced = loaded.GetReferencedAssemblies().Select(a => a.Name ?? "").ToArray();
-        Assert(!referenced.Contains("Google.Protobuf"), "RunResumer.dll must not statically reference Google.Protobuf");
-        Assert(!referenced.Contains("RunResumer.Core"), "RunResumer.dll must not statically reference RunResumer.Core");
+        Assembly extraLoaded = alc.LoadFromAssemblyPath(protobufDll);
+        Assert(extraLoaded.GetTypes().Length > 0, "Google.Protobuf.dll types failed to load");
 
-        // Simulates ModManager.TryLoadMod calling GetTypes() before any initializer runs
+        Assembly loaded = alc.LoadFromAssemblyPath(mainDll);
         Type[] types = loaded.GetTypes();
         Type? entryType = types.FirstOrDefault(t => t.GetCustomAttribute<ModInitializerAttribute>() != null);
         Assert(entryType != null, "ModInitializerAttribute not found on RunResumer.dll");
+        Assert(entryType!.FullName == "RunResumer.RunResumerEntry", $"Unexpected entry type: {entryType.FullName}");
+        Assert(entryType.GetMethod("Initialize", BindingFlags.Public | BindingFlags.Static) != null, "Initialize() missing on RunResumerEntry");
+        Assert(entryType.GetMethod("Shutdown", BindingFlags.Public | BindingFlags.Static) != null, "Shutdown() missing on RunResumerEntry");
+        Assert(types.Any(t => t.Name == "RunArchive"), "RunArchive type missing from RunResumer.dll");
 
-        // Hook resolver (as RunResumerEntry.Initialize does) and load RunResumer.Core.dll inside the same ALC
-        alc.Resolving += (_, name) =>
+        using (Stream? iconStream = loaded.GetManifestResourceStream("RunResumer.Assets.run_resumer_icon.png"))
         {
-            string candidate = Path.Combine(loaderOutDir, name.Name + ".dll");
-            return File.Exists(candidate) ? alc.LoadFromAssemblyPath(candidate) : null;
-        };
-        Assembly coreLoaded = alc.LoadFromAssemblyPath(Path.Combine(loaderOutDir, "RunResumer.Core.dll"));
-        Type[] coreTypes = coreLoaded.GetTypes();
-        Assert(coreTypes.Any(t => t.Name == "RunArchive"), "RunArchive type missing from RunResumer.Core.dll");
-        using (Stream? iconStream = coreLoaded.GetManifestResourceStream("RunResumer.Assets.run_resumer_icon.png"))
-        {
-            Assert(iconStream != null, "Embedded icon resource RunResumer.Assets.run_resumer_icon.png missing from RunResumer.Core.dll");
+            Assert(iconStream != null, "Embedded icon resource RunResumer.Assets.run_resumer_icon.png missing from RunResumer.dll");
             byte[] header = new byte[4];
             int read = iconStream!.Read(header, 0, 4);
             Assert(read == 4 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47,
@@ -85,12 +205,12 @@ internal static class Program
         }
         alc.Unload();
 
-        Console.WriteLine("[PASS] Verified RunResumer.dll loads cleanly via ModManager.GetTypes() + isolated AssemblyLoadContext");
+        Console.WriteLine("[PASS] Verified RunResumer.dll single-assembly extra_dlls load order & Rule 3 compliance");
     }
 
     private static void TestHarmonyPatchTargetsResolve()
     {
-        Assembly modAssembly = typeof(RunResumerCoreEntry).Assembly;
+        Assembly modAssembly = typeof(RunResumerEntry).Assembly;
         int checkedPatches = 0;
 
         foreach (Type type in modAssembly.GetTypes())
@@ -672,44 +792,292 @@ internal static class Program
 
     private static void TestStorageStatsAndPruneOldest()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), $"run_resumer_storage_test_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
+        var storage = new FakeModStorageBackend();
+        storage.SeedRawBytes("profile1/1000.rrpb", new byte[500]);
+        storage.SeedRawBytes("profile1/2000.rrpb", new byte[1200]);
+        storage.SeedRawBytes("profile1/3000.rrpb", new byte[800]);
+        storage.SeedRawBytes("profile1/4000.rrpb", new byte[1500]);
+        storage.SeedRawBytes("profile1/ignore.txt", new byte[999]);
+
+        (int count, long bytes) = RunArchiveStorage.MeasureProfileStorageCore(storage, profileId: 1);
+        Assert(count == 4, $"Expected 4 .rrpb files, got {count}");
+        Assert(bytes == 4000, $"Expected 4000 bytes, got {bytes}");
+
+        // Delete oldest 2 while protecting 2000 -> should delete 1000 and 3000
+        (int deleted, long freed, List<long> deletedStarts) =
+            RunArchiveStorage.DeleteOldestArchivesCore(storage, profileId: 1, count: 2, protectedStartTime: 2000);
+        Assert(deleted == 2, $"Expected 2 deleted files, got {deleted}");
+        Assert(freed == 1300, $"Expected 1300 freed bytes, got {freed}");
+        Assert(deletedStarts.SequenceEqual(new long[] { 1000, 3000 }), "Expected 1000 and 3000 to be deleted in oldest-first order");
+        Assert(!storage.Exists("profile1/1000.rrpb"), "1000.rrpb should be deleted");
+        Assert(storage.Exists("profile1/2000.rrpb"), "Protected 2000.rrpb should remain");
+        Assert(!storage.Exists("profile1/3000.rrpb"), "3000.rrpb should be deleted");
+        Assert(storage.Exists("profile1/4000.rrpb"), "4000.rrpb should remain");
+        Assert(storage.Exists("profile1/ignore.txt"), "Non-.rrpb file must remain untouched");
+
+        (int afterCount, long afterBytes) = RunArchiveStorage.MeasureProfileStorageCore(storage, profileId: 1);
+        Assert(afterCount == 2 && afterBytes == 2700, $"Expected 2 files / 2700 bytes after prune, got {afterCount} / {afterBytes}");
+
+        Assert(RunArchiveStorage.FormatBytes(0) == "0 B", "FormatBytes(0) mismatch");
+        Assert(RunArchiveStorage.FormatBytes(512) == "512 B", "FormatBytes(512) mismatch");
+        Assert(RunArchiveStorage.FormatBytes(1536) == "1.5 KB", "FormatBytes(1536) mismatch");
+        Assert(RunArchiveStorage.FormatBytes(2 * 1024 * 1024) == "2 MB", "FormatBytes(2MB) mismatch");
+
+        Console.WriteLine("[PASS] Verified per-profile ModStorage measurement, oldest-X pruning, active-run protection, and byte formatting");
+    }
+
+    private static (byte[] Bytes, RunArchive Archive, RunHistory History) CreateSyntheticArchiveBytes(
+        long startTime,
+        int floorCount,
+        bool isImported)
+    {
+        List<List<MapPointHistoryEntry>> fullMapPointHistory = new()
+        {
+            new List<MapPointHistoryEntry>(),
+            new List<MapPointHistoryEntry>(),
+            new List<MapPointHistoryEntry>()
+        };
+
+        List<SerializableRun> floors = new();
+        for (int floor = 1; floor <= floorCount; floor++)
+        {
+            int actIdx = floor <= 16 ? 0 : (floor <= 33 ? 1 : 2);
+            SerializableRun run = BuildFloorRun(floor, actIdx, fullMapPointHistory);
+            run.StartTime = startTime;
+            floors.Add(run);
+            fullMapPointHistory[actIdx].Add(new MapPointHistoryEntry
+            {
+                MapPointType = floor % 5 == 0 ? MapPointType.Elite : MapPointType.Monster,
+                Rooms = new List<MapPointRoomHistoryEntry>
+                {
+                    new MapPointRoomHistoryEntry
+                    {
+                        RoomType = RoomType.Monster,
+                        ModelId = new ModelId("ENCOUNTER", "SLIMES_SMALL")
+                    }
+                },
+                PlayerStats = new List<PlayerMapPointHistoryEntry>
+                {
+                    new PlayerMapPointHistoryEntry
+                    {
+                        PlayerId = 1uL,
+                        CurrentHp = 70 - (floor % 12),
+                        MaxHp = 80 + actIdx * 5,
+                        CurrentGold = 99 + floor * 15
+                    }
+                }
+            });
+        }
+
+        RunArchive archive = RunArchiveCodec.CreateNewArchive(floors[0]);
+        archive.IsImported = isImported;
+        for (int i = 0; i < floors.Count; i++)
+        {
+            RunArchiveCodec.UpsertFloor(archive, floors[i], i + 1);
+        }
+
+        RunHistory history = new RunHistory
+        {
+            StartTime = startTime,
+            MapPointHistory = fullMapPointHistory
+        };
+        return (RunArchiveCodec.SerializeCompressed(archive), archive, history);
+    }
+
+    private static void TestModStorageMigrationZeroDataLoss()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"run_resumer_migration_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
         try
         {
-            File.WriteAllBytes(Path.Combine(tempDir, "1000.rrpb"), new byte[500]);
-            File.WriteAllBytes(Path.Combine(tempDir, "2000.rrpb"), new byte[1200]);
-            File.WriteAllBytes(Path.Combine(tempDir, "3000.rrpb"), new byte[800]);
-            File.WriteAllBytes(Path.Combine(tempDir, "4000.rrpb"), new byte[1500]);
-            File.WriteAllBytes(Path.Combine(tempDir, "ignore.txt"), new byte[999]);
+            // 1. Golden multi-profile parity (profiles 1..3, 50-floor + imported archives)
+            var storage1 = new FakeModStorageBackend();
+            var profileLegacyDirs = new Dictionary<int, string>();
+            var expectedLegacy = new Dictionary<(int ProfileId, string FileName), (byte[] Bytes, byte[] Sha256, RunHistory History, int FloorCount, bool IsImported)>();
 
-            (int count, long bytes) = RunArchiveStorage.MeasureArchiveDirectory(tempDir);
-            Assert(count == 4, $"Expected 4 .rrpb files, got {count}");
-            Assert(bytes == 4000, $"Expected 4000 bytes, got {bytes}");
+            for (int p = 1; p <= 3; p++)
+            {
+                string dir = Path.Combine(tempRoot, $"golden_p{p}");
+                Directory.CreateDirectory(dir);
+                profileLegacyDirs[p] = dir;
 
-            // Delete oldest 2 while protecting 2000 -> should delete 1000 and 3000
-            (int deleted, long freed, List<long> deletedStarts) =
-                RunArchiveStorage.DeleteOldestArchivesInDirectory(tempDir, 2, protectedStartTime: 2000);
-            Assert(deleted == 2, $"Expected 2 deleted files, got {deleted}");
-            Assert(freed == 1300, $"Expected 1300 freed bytes, got {freed}");
-            Assert(deletedStarts.SequenceEqual(new long[] { 1000, 3000 }), "Expected 1000 and 3000 to be deleted in oldest-first order");
-            Assert(!File.Exists(Path.Combine(tempDir, "1000.rrpb")), "1000.rrpb should be deleted");
-            Assert(File.Exists(Path.Combine(tempDir, "2000.rrpb")), "Protected 2000.rrpb should remain");
-            Assert(!File.Exists(Path.Combine(tempDir, "3000.rrpb")), "3000.rrpb should be deleted");
-            Assert(File.Exists(Path.Combine(tempDir, "4000.rrpb")), "4000.rrpb should remain");
-            Assert(File.Exists(Path.Combine(tempDir, "ignore.txt")), "Non-.rrpb file must remain untouched");
+                for (int idx = 0; idx < 2; idx++)
+                {
+                    long ts = 1760000000L + p * 1000L + idx * 100L;
+                    int floors = (p == 1 && idx == 0) ? 50 : 6 + idx * 4;
+                    bool imported = idx == 1;
+                    (byte[] bytes, _, RunHistory history) = CreateSyntheticArchiveBytes(ts, floors, imported);
+                    string fileName = $"{ts}.rrpb";
+                    File.WriteAllBytes(Path.Combine(dir, fileName), bytes);
+                    expectedLegacy[(p, fileName)] = (bytes, SHA256.HashData(bytes), history, floors, imported);
+                }
 
-            Assert(RunArchiveStorage.FormatBytes(0) == "0 B", "FormatBytes(0) mismatch");
-            Assert(RunArchiveStorage.FormatBytes(512) == "512 B", "FormatBytes(512) mismatch");
-            Assert(RunArchiveStorage.FormatBytes(1536) == "1.5 KB", "FormatBytes(1536) mismatch");
-            Assert(RunArchiveStorage.FormatBytes(2 * 1024 * 1024) == "2 MB", "FormatBytes(2MB) mismatch");
+                Assert(RunArchiveStorage.MigrateLegacyDirectory(storage1, p, dir), $"Golden migration failed for profile {p}");
+            }
 
-            Console.WriteLine("[PASS] Verified per-profile storage measurement, oldest-X pruning, active-run protection, and byte formatting");
+            foreach (var ((p, fileName), info) in expectedLegacy)
+            {
+                string legacyPath = Path.Combine(profileLegacyDirs[p], fileName);
+                Assert(File.Exists(legacyPath), $"Legacy file {legacyPath} must not be deleted");
+                Assert(SHA256.HashData(File.ReadAllBytes(legacyPath)).SequenceEqual(info.Sha256),
+                    $"Legacy file SHA-256 changed for {legacyPath}");
+
+                string key = $"profile{p}/{fileName}";
+                byte[]? migratedBytes = storage1.PeekRawBytes(key);
+                Assert(migratedBytes != null && migratedBytes.SequenceEqual(info.Bytes),
+                    $"Migrated bytes differ from legacy for {key}");
+
+                long startTime = long.Parse(Path.GetFileNameWithoutExtension(fileName));
+                Assert(RunArchiveStorage.TryReadArchiveCore(storage1, p, startTime, out RunArchive? decoded) && decoded != null,
+                    $"Could not deserialize migrated archive {key}");
+                Assert(decoded!.IsImported == info.IsImported, $"IsImported mismatch for {key}");
+                Assert(decoded.Floors.Count == info.FloorCount, $"Floor count mismatch for {key}");
+
+                RunArchive originalDecoded = RunArchiveCodec.DeserializeCompressed(info.Bytes);
+                for (int f = 1; f <= info.FloorCount; f++)
+                {
+                    string expectedJson = JsonSerializationUtility.ToJson(RunArchiveCodec.ReconstructRun(originalDecoded, f, info.History));
+                    string actualJson = JsonSerializationUtility.ToJson(RunArchiveCodec.ReconstructRun(decoded, f, info.History));
+                    Assert(string.Equals(expectedJson, actualJson, StringComparison.Ordinal),
+                        $"JSON mismatch on {key} floor {f}");
+                }
+            }
+
+            for (int p = 1; p <= 3; p++)
+            {
+                long expectedBytes = expectedLegacy.Where(kv => kv.Key.ProfileId == p).Sum(kv => (long)kv.Value.Bytes.Length);
+                (int count, long totalBytes) = RunArchiveStorage.MeasureProfileStorageCore(storage1, p);
+                Assert(count == 2 && totalBytes == expectedBytes, $"Profile {p} stats mismatch: {count} / {totalBytes}");
+            }
+
+            // 2. Mid-batch write failure + recovery
+            string faultDir = Path.Combine(tempRoot, "fault_batch");
+            Directory.CreateDirectory(faultDir);
+            var batchFiles = new List<(string FileName, byte[] Bytes)>();
+            for (int i = 1; i <= 4; i++)
+            {
+                (byte[] bytes, _, _) = CreateSyntheticArchiveBytes(1770000000L + i, 3, isImported: false);
+                string fn = $"{1770000000L + i}.rrpb";
+                File.WriteAllBytes(Path.Combine(faultDir, fn), bytes);
+                batchFiles.Add((fn, bytes));
+            }
+
+            var faultStorage = new FakeModStorageBackend
+            {
+                ShouldFailWriteBytes = (key, _) => key.EndsWith("1770000002.rrpb", StringComparison.Ordinal)
+            };
+            Assert(!RunArchiveStorage.MigrateLegacyDirectory(faultStorage, 1, faultDir),
+                "Migration should report incomplete when write #2 fails");
+            Assert(faultStorage.Exists("profile1/1770000001.rrpb"), "File #1 should be migrated");
+            Assert(!faultStorage.Exists("profile1/1770000002.rrpb"), "File #2 should not exist after write failure");
+            string? ledgerAfterFail = faultStorage.ReadText("profile1/migration.json");
+            Assert(ledgerAfterFail != null && ledgerAfterFail.Contains("1770000001.rrpb") && !ledgerAfterFail.Contains("1770000002.rrpb"),
+                "Ledger must record #1 and not #2");
+
+            faultStorage.ShouldFailWriteBytes = null;
+            Assert(RunArchiveStorage.MigrateLegacyDirectory(faultStorage, 1, faultDir),
+                "Migration recovery should succeed once fault clears");
+            foreach (var (fn, bytes) in batchFiles)
+            {
+                Assert(faultStorage.PeekRawBytes($"profile1/{fn}")!.SequenceEqual(bytes), $"Recovered {fn} mismatch");
+                Assert(File.ReadAllBytes(Path.Combine(faultDir, fn)).SequenceEqual(bytes), $"Legacy {fn} modified");
+            }
+
+            // 3. Corrupted readback detection + recovery
+            var corruptReadStorage = new FakeModStorageBackend
+            {
+                CorruptReadBytes = (key, buf) =>
+                {
+                    if (key.EndsWith("1770000002.rrpb", StringComparison.Ordinal) && buf.Length > 0)
+                    {
+                        buf[0] ^= 0xFF;
+                    }
+                    return buf;
+                }
+            };
+            Assert(!RunArchiveStorage.MigrateLegacyDirectory(corruptReadStorage, 1, faultDir),
+                "Corrupted readback must fail migration");
+            string? ledgerAfterCorrupt = corruptReadStorage.ReadText("profile1/migration.json");
+            Assert(ledgerAfterCorrupt != null && !ledgerAfterCorrupt.Contains("1770000002.rrpb"),
+                "Corrupted readback file must not be recorded in ledger");
+            corruptReadStorage.CorruptReadBytes = null;
+            Assert(RunArchiveStorage.MigrateLegacyDirectory(corruptReadStorage, 1, faultDir),
+                "Migration should recover after readback corruption clears");
+            Assert(corruptReadStorage.PeekRawBytes("profile1/1770000002.rrpb")!.SequenceEqual(batchFiles[1].Bytes),
+                "Recovered file after readback corruption mismatch");
+
+            // 4. Ledger write crash + reconciliation
+            var ledgerCrashStorage = new FakeModStorageBackend
+            {
+                ShouldFailWriteText = (key, _) => key.EndsWith("migration.json", StringComparison.Ordinal)
+            };
+            Assert(!RunArchiveStorage.MigrateLegacyDirectory(ledgerCrashStorage, 1, faultDir),
+                "Ledger write failure should mark migration incomplete");
+            ledgerCrashStorage.ShouldFailWriteText = null;
+            Assert(RunArchiveStorage.MigrateLegacyDirectory(ledgerCrashStorage, 1, faultDir),
+                "Re-running after ledger crash should reconcile cleanly");
+            Assert(ledgerCrashStorage.ReadText("profile1/migration.json")!.Contains("1770000004.rrpb"),
+                "Reconciled ledger missing entries");
+
+            // 5. Idempotency & no resurrection after delete/prune
+            int writesBeforeIdempotent = ledgerCrashStorage.WriteBytesCalls;
+            Assert(RunArchiveStorage.MigrateLegacyDirectory(ledgerCrashStorage, 1, faultDir),
+                "Idempotent migration pass should succeed");
+            Assert(ledgerCrashStorage.WriteBytesCalls == writesBeforeIdempotent,
+                "Second migration pass must perform 0 WriteBytes calls");
+
+            RunArchiveStorage.DeleteArchiveIfExistsCore(ledgerCrashStorage, 1, 1770000001L);
+            RunArchiveStorage.DeleteOldestArchivesCore(ledgerCrashStorage, 1, count: 1, protectedStartTime: 1770000004L);
+            Assert(!ledgerCrashStorage.Exists("profile1/1770000001.rrpb"), "1770000001 should be deleted");
+            Assert(!ledgerCrashStorage.Exists("profile1/1770000002.rrpb"), "1770000002 should be pruned");
+            Assert(RunArchiveStorage.MigrateLegacyDirectory(ledgerCrashStorage, 1, faultDir),
+                "Post-delete migration pass should succeed");
+            Assert(!ledgerCrashStorage.Exists("profile1/1770000001.rrpb"), "Deleted archive must not be resurrected");
+            Assert(!ledgerCrashStorage.Exists("profile1/1770000002.rrpb"), "Pruned archive must not be resurrected");
+
+            // 6. Conflict & adversarial inputs (fewer vs more floors, corrupt file, invalid filename)
+            string conflictDir = Path.Combine(tempRoot, "conflict_adversarial");
+            Directory.CreateDirectory(conflictDir);
+            (byte[] legacy5Floors, _, _) = CreateSyntheticArchiveBytes(1780000001L, 5, isImported: false);
+            (byte[] existing2Floors, _, _) = CreateSyntheticArchiveBytes(1780000001L, 2, isImported: false);
+            (byte[] legacy3Floors, _, _) = CreateSyntheticArchiveBytes(1780000002L, 3, isImported: false);
+            (byte[] existing8Floors, _, _) = CreateSyntheticArchiveBytes(1780000002L, 8, isImported: false);
+            (byte[] validRun, _, _) = CreateSyntheticArchiveBytes(1780000003L, 4, isImported: true);
+
+            File.WriteAllBytes(Path.Combine(conflictDir, "1780000001.rrpb"), legacy5Floors);
+            File.WriteAllBytes(Path.Combine(conflictDir, "1780000002.rrpb"), legacy3Floors);
+            File.WriteAllBytes(Path.Combine(conflictDir, "1780000003.rrpb"), validRun);
+            File.WriteAllBytes(Path.Combine(conflictDir, "corrupt_999.rrpb"), new byte[] { 1, 2, 3, 4, 5 });
+            File.WriteAllBytes(Path.Combine(conflictDir, ".hidden_invalid.rrpb"), validRun);
+            File.WriteAllBytes(Path.Combine(conflictDir, new string('a', 70) + ".rrpb"), validRun);
+
+            var conflictStorage = new FakeModStorageBackend();
+            conflictStorage.SeedRawBytes("profile1/1780000001.rrpb", existing2Floors);
+            conflictStorage.SeedRawBytes("profile1/1780000002.rrpb", existing8Floors);
+
+            Assert(RunArchiveStorage.MigrateLegacyDirectory(conflictStorage, 1, conflictDir),
+                "Conflict/adversarial migration pass should succeed");
+            Assert(conflictStorage.PeekRawBytes("profile1/1780000001.rrpb")!.SequenceEqual(legacy5Floors),
+                "Legacy archive with more floors (5 vs 2) should win");
+            Assert(conflictStorage.PeekRawBytes("profile1/1780000002.rrpb")!.SequenceEqual(existing8Floors),
+                "Existing ModStorage archive with more floors (8 vs 3) should win");
+            Assert(conflictStorage.PeekRawBytes("profile1/1780000003.rrpb")!.SequenceEqual(validRun),
+                "Valid archive alongside corrupt/invalid files should still migrate");
+            Assert(conflictStorage.Exists("profile1/corrupt_999.rrpb"),
+                "Opaque corrupt .rrpb without ModStorage conflict is still preserved safely");
+            Assert(!conflictStorage.Exists("profile1/.hidden_invalid.rrpb"),
+                "Invalid leading-dot filename must be skipped");
+            Assert(!conflictStorage.Exists("profile1/" + new string('a', 70) + ".rrpb"),
+                "Over-72-char filename must be skipped");
+
+            Console.WriteLine("[PASS] Verified ModStorage zero-data-loss migration (parity, faults, readback, idempotency, conflicts, adversarial)");
         }
         finally
         {
-            if (Directory.Exists(tempDir))
+            if (Directory.Exists(tempRoot))
             {
-                Directory.Delete(tempDir, recursive: true);
+                Directory.Delete(tempRoot, recursive: true);
             }
         }
     }

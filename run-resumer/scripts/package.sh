@@ -22,12 +22,11 @@ if [ "$SKIP_TESTS" -eq 0 ]; then
 fi
 
 OUT_DIR="$REPO_DIR/bin/Release/net9.0"
-LOADER_DLL="$OUT_DIR/RunResumer.dll"
-CORE_DLL="$OUT_DIR/RunResumer.Core.dll"
+MAIN_DLL="$OUT_DIR/RunResumer.dll"
 PROTOBUF_DLL="$OUT_DIR/Google.Protobuf.dll"
 MANIFEST_PATH="$REPO_DIR/RunResumer.json"
 
-for REQUIRED_FILE in "$LOADER_DLL" "$CORE_DLL" "$PROTOBUF_DLL" "$MANIFEST_PATH"; do
+for REQUIRED_FILE in "$MAIN_DLL" "$PROTOBUF_DLL" "$MANIFEST_PATH"; do
 	if [ ! -f "$REQUIRED_FILE" ]; then
 		echo "Error: Required release file not found at $REQUIRED_FILE" >&2
 		exit 1
@@ -46,8 +45,7 @@ trap 'rm -rf "$STAGE_ROOT"' EXIT INT TERM
 MOD_STAGE="$STAGE_ROOT/$MOD_ID"
 mkdir -p "$MOD_STAGE"
 
-cp "$LOADER_DLL" "$MOD_STAGE/"
-cp "$CORE_DLL" "$MOD_STAGE/"
+cp "$MAIN_DLL" "$MOD_STAGE/"
 cp "$PROTOBUF_DLL" "$MOD_STAGE/"
 cp "$MANIFEST_PATH" "$MOD_STAGE/"
 

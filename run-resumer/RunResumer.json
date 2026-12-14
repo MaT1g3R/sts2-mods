@@ -6,7 +6,10 @@
   "version": "1.2.1",
   "has_pck": false,
   "has_dll": true,
+  "extra_dlls": [
+    "Google.Protobuf.dll"
+  ],
   "dependencies": [],
   "affects_gameplay": false,
-  "min_game_version": "v0.113.1"
+  "min_game_version": "v0.115.0"
 }

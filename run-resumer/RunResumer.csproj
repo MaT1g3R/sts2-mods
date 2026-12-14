@@ -7,8 +7,9 @@
     <Nullable>enable</Nullable>
     <LangVersion>12.0</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <DefaultItemExcludes>$(DefaultItemExcludes);src/RunResumer.Core/**;tests/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
     <!-- Override with -p:Sts2GameDir=... or the STS2_GAME_DIR environment variable. -->
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">$(STS2_GAME_DIR)</Sts2GameDir>
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">$(HOME)/.steam/steam/steamapps/common/Slay the Spire 2</Sts2GameDir>
@@ -16,7 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="src/RunResumer.Loader/**/*.cs" />
+    <Compile Include="src/**/*.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,27 +36,29 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="src/RunResumer.Core/RunResumer.Core.csproj"
-                      ReferenceOutputAssembly="false"
-                      SkipGetTargetFrameworkProperties="false" />
+    <PackageReference Include="Google.Protobuf" Version="3.30.2" />
+    <PackageReference Include="Grpc.Tools" Version="2.71.0" PrivateAssets="All" />
   </ItemGroup>
 
-  <PropertyGroup>
-    <CoreOutDir>$(ProjectDir)src/RunResumer.Core/bin/$(Configuration)/net9.0/</CoreOutDir>
-  </PropertyGroup>
+  <ItemGroup>
+    <Protobuf Include="src/Protos/run_archive.proto" GrpcServices="None" />
+  </ItemGroup>
 
-  <Target Name="CopySidecarsToOutput" AfterTargets="Build">
-    <Copy SourceFiles="$(CoreOutDir)RunResumer.Core.dll;$(CoreOutDir)Google.Protobuf.dll"
-          DestinationFolder="$(OutputPath)" />
-  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="src/Assets/run_resumer_icon.png">
+      <LogicalName>RunResumer.Assets.run_resumer_icon.png</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 
   <!-- dotnet build -c Release -p:DeployToMods=true -->
-  <Target Name="DeployToMods" AfterTargets="CopySidecarsToOutput" Condition="'$(DeployToMods)' == 'true'">
+  <Target Name="DeployToMods" AfterTargets="Build" Condition="'$(DeployToMods)' == 'true'">
     <PropertyGroup>
       <ModDestDir>$(Sts2GameDir)/mods/$(AssemblyName)</ModDestDir>
     </PropertyGroup>
     <MakeDir Directories="$(ModDestDir)" />
-    <Copy SourceFiles="$(TargetPath);$(OutputPath)RunResumer.Core.dll;$(OutputPath)Google.Protobuf.dll"
+    <Delete Files="$(ModDestDir)/RunResumer.Core.dll"
+            Condition="Exists('$(ModDestDir)/RunResumer.Core.dll')" />
+    <Copy SourceFiles="$(TargetPath);$(OutputPath)Google.Protobuf.dll"
           DestinationFolder="$(ModDestDir)" />
     <Copy SourceFiles="$(ProjectDir)$(AssemblyName).json"
           DestinationFolder="$(ModDestDir)"

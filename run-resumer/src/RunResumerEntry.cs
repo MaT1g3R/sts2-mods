@@ -4,6 +4,7 @@ using System.Threading;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.RunHistoryScreen;
@@ -13,7 +14,8 @@ using RunResumer.Patches;
 
 namespace RunResumer;
 
-public static class RunResumerCoreEntry
+[ModInitializer("Initialize")]
+public static class RunResumerEntry
 {
     public const string HarmonyId = "com.vmservice.runresumer";
     private static int _initialized;
@@ -27,7 +29,7 @@ public static class RunResumerCoreEntry
         }
 
         _harmony = new Harmony(HarmonyId);
-        _harmony.PatchAll(typeof(RunResumerCoreEntry).Assembly);
+        _harmony.PatchAll(typeof(RunResumerEntry).Assembly);
         ReattachToLiveNodes();
         Log.Info("[RunResumer] Initialized");
     }

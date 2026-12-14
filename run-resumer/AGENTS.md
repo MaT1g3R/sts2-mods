@@ -4,22 +4,21 @@ RunResumer captures compact per-floor snapshots during singleplayer Slay the Spi
 
 ## Architecture
 
-- **`RunResumer.csproj` / `RunResumer.json`**: `.NET 9` STS2 native mod (`id: "RunResumer"`, `affects_gameplay: false`). Builds the thin loader (`RunResumer.dll`) and `src/RunResumer.Core/RunResumer.Core.csproj` (which compiles `Protos/run_archive.proto` via `Grpc.Tools` and embeds `Assets/run_resumer_icon.png`), deploying `RunResumer.dll`, `RunResumer.Core.dll`, `Google.Protobuf.dll`, and `RunResumer.json` to `<game>/mods/RunResumer/`.
-- **`src/RunResumer.Loader/` (`AssemblyResolver.cs`, `RunResumerEntry.cs`)**: Thin bootstrapper with zero static dependency on `Google.Protobuf` or `RunResumer.Core` so `ModManager.TryLoadMod`'s `assembly.GetTypes()` scan succeeds before `[ModInitializer("Initialize")]` runs; `Initialize()` installs the mod-directory `AssemblyLoadContext.Resolving` / `AppDomain.AssemblyResolve` handlers, loads `RunResumer.Core.dll`, and invokes `RunResumerCoreEntry.Initialize()`.
-- **`src/RunResumer.Core/RunResumerCoreEntry.cs`**: Applies Harmony patches (`com.vmservice.runresumer`) across `RunResumer.Core`.
-- **`src/RunResumer.Core/Protos/run_archive.proto` & `src/RunResumer.Core/Storage/RunArchiveCodec.cs`**:
+- **`RunResumer.csproj` / `RunResumer.json`**: `.NET 9` STS2 native mod (`id: "RunResumer"`, `affects_gameplay: false`, `"extra_dlls": ["Google.Protobuf.dll"]`, `"min_game_version": "v0.115.0"`). Compiles `src/**/*.cs` (including `src/Protos/run_archive.proto` via `Grpc.Tools` and embedding `src/Assets/run_resumer_icon.png`) into a single `RunResumer.dll`, deploying `RunResumer.dll`, `Google.Protobuf.dll`, and `RunResumer.json` to `<game>/mods/RunResumer/`.
+- **`src/RunResumerEntry.cs`**: `[ModInitializer("Initialize")]` entry point (`RunResumerEntry`), applying Harmony patches (`com.vmservice.runresumer`) across `RunResumer.dll` and exposing `Shutdown()` for `Sts2DevTools` live hot reload.
+- **`src/Protos/run_archive.proto` & `src/Storage/RunArchiveCodec.cs`**:
   - Stores one Brotli-compressed `RunArchive` per run (`run_resumer/<StartTime>.rrpb` inside the local profile directory, outside Steam Cloud quota), including an `is_imported` marker distinguishing imported runs from locally captured runs without altering `.run` JSON.
   - Deduplicates static run metadata, per-file string tables (`model_ids`, `prop_names`, `epoch_ids`), `ActStatic` room lists, `ActMap`s, `RelicGrabBag`s, `MapDrawings`, discovery lists, decks, relics, and potions.
   - Does not duplicate `MapPointHistory` per floor; on load, reconstructs `SerializableRun.MapPointHistory` by slicing the first `floorNum - 1` entries from the `RunHistory` loaded by Run History.
   - Uses string `ModelId` tables rather than STS2's `ModelIdSerializationCache` integer IDs so archives stay independent of model registration order.
-- **`src/RunResumer.Core/Storage/RunArchiveStorage.cs`**:
-  - Handles atomic `.tmp` + rename writes, in-memory floor/import index caching (`ArchiveIndex`), `TryReadArchive` / `WriteImportedArchive` / `DeleteArchiveIfExists`, truncation of floors `>= floorNum` when a floor is reloaded, and orphan `.rrpb` cleanup (preserving files matching `.run` histories or an active `current_run.save`).
-- **`src/RunResumer.Core/Storage/RunShareService.cs`**:
+- **`src/Storage/RunArchiveStorage.cs`**:
+  - Stores archives in `ModStorage.For("RunResumer")` (`profile{N}/{startTime}.rrpb`) outside Steam Cloud, automatically performs non-destructive verified migration from legacy `modded/profile{N}/run_resumer/*.rrpb`, and handles atomic writes, in-memory floor/import index caching (`ArchiveIndex`), `TryReadArchive` / `WriteImportedArchive` / `DeleteArchiveIfExists`, truncation of floors `>= floorNum` when a floor is reloaded, and orphan `.rrpb` cleanup.
+- **`src/Storage/RunShareService.cs`**:
   - Exports singleplayer runs with snapshots into `.zip` archives (`manifest.json`, `history.run`, `archive.rrpb` with `IsImported` cleared).
-  - Strictly validates imported `.zip` archives (zip entries, format/schema versions, `StartTime`, singleplayer check, floor reconstruction, and `ModelDb` ID existence), resolves `StartTime` collisions by `+1`s increments, saves `history/<StartTime>.run` + `run_resumer/<StartTime>.rrpb` (`IsImported = true`), and implements `DeleteImportedRun` (gated on `IsImported == true`) to delete both `.run` (including Steam Cloud) and `.rrpb`.
-- **`src/RunResumer.Core/Replay/ReplaySession.cs`**:
+  - Strictly validates imported `.zip` archives (zip entries, format/schema versions, `StartTime`, singleplayer check, floor reconstruction, and `ModelDb` ID existence), resolves `StartTime` collisions by `+1`s increments, saves `history/<StartTime>.run` + `profile{N}/<StartTime>.rrpb` (`IsImported = true`), and implements `DeleteImportedRun` (gated on `IsImported == true`) to delete both `.run` (including Steam Cloud) and `.rrpb`.
+- **`src/Replay/ReplaySession.cs`**:
   - Loads a reconstructed `SerializableRun` and launches it via `RunManager.SetUpSavedSingleplayer` + `NGame.LoadRun` in practice/sandbox mode, tracks active replay/floor state, and returns directly to Run History when a replay ends.
-- **`src/RunResumer.Core/Patches/`**:
+- **`src/Patches/`**:
   - `SaveRunCapturePatch.cs`: Hooks `RunSaveManager.SaveRun(SerializableRun, bool)` to capture singleplayer floor-entry snapshots (`PreFinishedRoom == null`, `ShouldSave == true`).
   - `ReplayModePatches.cs`: Forces `ShouldSave = false` in `RunManager.InitializeShared`, skips `SaveManager.IncrementNumReloads` and `DailyRunUtility.UploadScore`, intercepts `NRun.ShowGameOverScreen` to skip the end-game score breakdown, redirects `NGame.GoToTimelineAfterRun` back to main menu, reopens Compendium → Run History on the replayed run via `NMainMenu._Ready`, and hooks profile/history lifecycle for cache invalidation and orphan cleanup.
   - `TopBarReplayIndicatorPatch.cs`: Adds the embedded replay indicator icon (`RunResumer.Assets.run_resumer_icon.png`) with hover tip to the right of potion slots in `NTopBar.LeftContainer` during `ReplaySession.IsActive`.
@@ -50,7 +49,7 @@ make steam-upload-run-resumer
 
 ## Guidelines & Invariants
 
-- **Keep `src/RunResumer.Core/**` and `tests/**` excluded in `RunResumer.csproj`**: The loader project only compiles `src/RunResumer.Loader/**/*.cs` and must not statically reference `Google.Protobuf` or `RunResumer.Core`.
+- **Keep `tests/**` excluded in `RunResumer.csproj`** and declare `Google.Protobuf.dll` in `"extra_dlls"` in `RunResumer.json` (never load DLLs via `Assembly.LoadFrom` or `AssemblyLoadContext.LoadFromAssemblyPath` at runtime).
 - **Keep practice replays non-destructive**: Any new entry point or end-of-run hook touched during `ReplaySession.IsActive` must never mutate `current_run.save`, `progress.save`, `history/*.run`, or daily leaderboards.
 - **Only imported runs can be deleted**: `RunShareService.DeleteImportedRun` and the Run History Delete button must remain strictly gated on `RunArchiveStorage.IsImported` (`is_imported == true` in `.rrpb`).
 - **Singleplayer only**: `RunArchiveStorage`, `RunShareService`, and `ReplaySession` guard on `Players.Count == 1`; multiplayer runs are intentionally excluded.

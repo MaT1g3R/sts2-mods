@@ -42,6 +42,9 @@ internal static class HotReloadHost
     private static readonly AccessTools.FieldRef<NModdingScreen, Control> PendingChangesWarningRef =
         AccessTools.FieldRefAccess<NModdingScreen, Control>("_pendingChangesWarning");
 
+    private static readonly FieldInfo? ModDiscoveredPathField =
+        AccessTools.Field(typeof(Mod), "<DiscoveredPath>k__BackingField");
+
     private sealed class HotReloadConfig
     {
         [JsonPropertyName("entry_assembly")]
@@ -518,6 +521,7 @@ internal static class HotReloadHost
                 state = state
                 // Keep assemblies empty so ModManager._mods never pins the collectible ALC.
             };
+            SetDiscoveredPath(mod, modDir);
             RegisteredUiMods[modId] = mod;
 
             List<Mod>? mods = ModManagerModsRef();
@@ -532,10 +536,23 @@ internal static class HotReloadHost
         else
         {
             mod.path = modDir;
+            SetDiscoveredPath(mod, modDir);
             mod.manifest = manifest;
             mod.version = parsedVersion;
             mod.state = state;
             EnsureSettingsSaveModEntry(mod);
+        }
+    }
+
+    private static void SetDiscoveredPath(Mod mod, string modDir)
+    {
+        if (ModDiscoveredPathField != null)
+        {
+            ModDiscoveredPathField.SetValue(mod, modDir);
+        }
+        else
+        {
+            AccessTools.Property(typeof(Mod), "DiscoveredPath")?.SetValue(mod, modDir);
         }
     }
 

@@ -121,7 +121,7 @@ for artifact in "$OUT_DIR"/*.dll "$OUT_DIR"/*.pdb; do
     mv "$DEV_MOD_DIR/$base.tmp" "$DEV_MOD_DIR/$base"
 done
 
-# If the mod uses a thin loader + *.Core.dll split (e.g., RunResumer), point the host directly at the Core entry
+# If the mod uses a thin loader + *.Core.dll split, point the host directly at the Core entry
 CORE_DLL="$OUT_DIR/$ASSEMBLY_NAME.Core.dll"
 rm -f "$DEV_MOD_DIR/hotreload.json"
 if [ -f "$CORE_DLL" ]; then

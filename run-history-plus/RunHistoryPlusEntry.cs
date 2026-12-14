@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
@@ -6,6 +7,8 @@ using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.RunHistoryScreen;
 using RunHistoryPlus.Patches;
 using RunHistoryPlus.UI;
+
+[assembly: InternalsVisibleTo("RunHistoryPlus.Tests")]
 
 namespace RunHistoryPlus;
 

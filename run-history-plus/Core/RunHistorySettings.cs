@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Godot;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
 
 namespace RunHistoryPlus.Core;
 
@@ -61,9 +63,47 @@ public sealed record RunHistorySettings(
     }
 }
 
+internal interface IRunHistorySettingsBackend
+{
+    string? ReadText(string name);
+    bool WriteText(string name, string text);
+}
+
+internal sealed class ModStorageSettingsBackend : IRunHistorySettingsBackend
+{
+    private const string ModId = "RunHistoryPlus";
+    private ModStorage? _storage;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ModStorage? TryGetStorage()
+    {
+        if (_storage != null)
+        {
+            return _storage;
+        }
+
+        try
+        {
+            _storage = ModStorage.For(ModId);
+            return _storage;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string? ReadText(string name) => TryGetStorage()?.ReadText(name);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public bool WriteText(string name, string text) => TryGetStorage()?.WriteText(name, text) == true;
+}
+
 public sealed class RunHistorySettingsStore
 {
-    private const string SettingsGodotPath = "user://run_history_plus_settings.json";
+    internal const string ModStorageSettingsFileName = "settings.json";
+    private const string LegacySettingsGodotPath = "user://run_history_plus_settings.json";
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -74,6 +114,8 @@ public sealed class RunHistorySettingsStore
 
     private readonly object _gate = new();
     private readonly string? _explicitFilePath;
+    private readonly Func<IRunHistorySettingsBackend?>? _modStorageResolver;
+    private readonly Func<string?> _legacyFilePathResolver;
     private bool _loaded;
     private int _chunkSize = RunHistorySettings.DefaultChunkSize;
 
@@ -83,12 +125,24 @@ public sealed class RunHistorySettingsStore
 
     public RunHistorySettingsStore()
     {
+        _modStorageResolver = CreateDefaultModStorageBackend;
+        _legacyFilePathResolver = ResolveDefaultGodotPath;
     }
 
     public RunHistorySettingsStore(string filePath)
     {
         _explicitFilePath = filePath;
+        _modStorageResolver = null;
+        _legacyFilePathResolver = static () => null;
         EnsureLoaded();
+    }
+
+    internal RunHistorySettingsStore(
+        IRunHistorySettingsBackend? modStorageBackend,
+        Func<string?> legacyFilePathResolver)
+    {
+        _modStorageResolver = () => modStorageBackend;
+        _legacyFilePathResolver = legacyFilePathResolver;
     }
 
     public int ChunkSize
@@ -107,19 +161,35 @@ public sealed class RunHistorySettingsStore
     {
         int normalized = RunHistorySettings.NormalizeChunkSize(value);
         bool changed;
-        string? path;
+        string? explicitPath;
+        IRunHistorySettingsBackend? modStorage;
+        string? legacyPath;
 
         lock (_gate)
         {
             EnsureLoadedLocked();
             changed = _chunkSize != normalized;
             _chunkSize = normalized;
-            path = ResolveSettingsFilePath();
+            explicitPath = _explicitFilePath;
+            modStorage = explicitPath == null ? ResolveModStorageBackend() : null;
+            legacyPath = explicitPath == null && modStorage == null ? _legacyFilePathResolver() : null;
         }
 
-        if (!string.IsNullOrEmpty(path))
+        if (!string.IsNullOrEmpty(explicitPath))
         {
-            SaveToFile(path, normalized);
+            SaveToFile(explicitPath, normalized);
+        }
+        else if (modStorage != null)
+        {
+            string json = SerializeChunkSize(normalized);
+            if (!modStorage.WriteText(ModStorageSettingsFileName, json))
+            {
+                LogWarnSafe("[RunHistoryPlus] Failed to save settings.json via ModStorage.");
+            }
+        }
+        else if (!string.IsNullOrEmpty(legacyPath))
+        {
+            SaveToFile(legacyPath, normalized);
         }
 
         if (changed)
@@ -138,9 +208,8 @@ public sealed class RunHistorySettingsStore
         try
         {
             string json = File.ReadAllText(filePath);
-            RunHistorySettings? parsed = JsonSerializer.Deserialize<RunHistorySettings>(json, SerializerOptions);
-            return parsed != null
-                ? RunHistorySettings.NormalizeChunkSize(parsed.ChunkSize)
+            return TryParseChunkSize(json, out int chunkSize)
+                ? chunkSize
                 : RunHistorySettings.DefaultChunkSize;
         }
         catch
@@ -166,7 +235,7 @@ public sealed class RunHistorySettingsStore
         string tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
         try
         {
-            string json = JsonSerializer.Serialize(new RunHistorySettings(normalized), SerializerOptions);
+            string json = SerializeChunkSize(normalized);
             File.WriteAllText(tempPath, json);
             File.Move(tempPath, filePath, overwrite: true);
         }
@@ -202,33 +271,141 @@ public sealed class RunHistorySettingsStore
         }
 
         _loaded = true;
-        string? path = ResolveSettingsFilePath();
-        _chunkSize = !string.IsNullOrEmpty(path)
-            ? LoadFromFile(path)
-            : RunHistorySettings.DefaultChunkSize;
-    }
 
-    private string? ResolveSettingsFilePath()
-    {
         if (!string.IsNullOrEmpty(_explicitFilePath))
         {
-            return _explicitFilePath;
+            _chunkSize = LoadFromFile(_explicitFilePath);
+            return;
         }
 
-        return ResolveDefaultGodotPath();
+        IRunHistorySettingsBackend? modStorage = ResolveModStorageBackend();
+        if (modStorage != null)
+        {
+            string? existingJson = modStorage.ReadText(ModStorageSettingsFileName);
+            if (existingJson != null)
+            {
+                _chunkSize = TryParseChunkSize(existingJson, out int existingChunkSize)
+                    ? existingChunkSize
+                    : RunHistorySettings.DefaultChunkSize;
+                return;
+            }
+        }
+
+        string? legacyPath = _legacyFilePathResolver();
+        if (string.IsNullOrWhiteSpace(legacyPath) || !File.Exists(legacyPath))
+        {
+            _chunkSize = RunHistorySettings.DefaultChunkSize;
+            return;
+        }
+
+        string legacyJson;
+        try
+        {
+            legacyJson = File.ReadAllText(legacyPath);
+        }
+        catch
+        {
+            _chunkSize = RunHistorySettings.DefaultChunkSize;
+            return;
+        }
+
+        if (!TryParseChunkSize(legacyJson, out int legacyChunkSize))
+        {
+            _chunkSize = RunHistorySettings.DefaultChunkSize;
+            return;
+        }
+
+        _chunkSize = legacyChunkSize;
+
+        // Non-destructive copy-on-miss migration into ModStorage with readback verification.
+        if (modStorage != null)
+        {
+            string migratedJson = SerializeChunkSize(legacyChunkSize);
+            if (modStorage.WriteText(ModStorageSettingsFileName, migratedJson))
+            {
+                string? readBack = modStorage.ReadText(ModStorageSettingsFileName);
+                if (!string.Equals(readBack, migratedJson, StringComparison.Ordinal))
+                {
+                    LogWarnSafe("[RunHistoryPlus] ModStorage settings.json readback verification failed; legacy settings remain intact.");
+                }
+            }
+            else
+            {
+                LogWarnSafe("[RunHistoryPlus] Could not migrate legacy settings to ModStorage; legacy settings remain intact.");
+            }
+        }
     }
 
-    // Isolated and NoInlining so unit tests running without GodotSharp never JIT-load ProjectSettings.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static string? ResolveDefaultGodotPath()
+    private IRunHistorySettingsBackend? ResolveModStorageBackend()
     {
         try
         {
-            return ProjectSettings.GlobalizePath(SettingsGodotPath);
+            return _modStorageResolver?.Invoke();
         }
         catch
         {
             return null;
         }
     }
+
+    private static bool TryParseChunkSize(string? json, out int chunkSize)
+    {
+        chunkSize = RunHistorySettings.DefaultChunkSize;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            RunHistorySettings? parsed = JsonSerializer.Deserialize<RunHistorySettings>(json, SerializerOptions);
+            if (parsed == null)
+            {
+                return false;
+            }
+
+            chunkSize = RunHistorySettings.NormalizeChunkSize(parsed.ChunkSize);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string SerializeChunkSize(int normalizedChunkSize) =>
+        JsonSerializer.Serialize(new RunHistorySettings(normalizedChunkSize), SerializerOptions);
+
+    // Isolated and NoInlining so unit tests running without sts2.dll/GodotSharp.dll never JIT-load them.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IRunHistorySettingsBackend CreateDefaultModStorageBackend() => new ModStorageSettingsBackend();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string? ResolveDefaultGodotPath()
+    {
+        try
+        {
+            return ProjectSettings.GlobalizePath(LegacySettingsGodotPath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void LogWarnSafe(string message)
+    {
+        try
+        {
+            LogWarnCore(message);
+        }
+        catch
+        {
+            // Ignore when sts2.dll logging is unavailable in offline unit tests
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void LogWarnCore(string message) => Log.Warn(message);
 }

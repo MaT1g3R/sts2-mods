@@ -13,7 +13,8 @@ namespace Sts2McpBridge.State;
 /// </summary>
 public static class FairPlayRedaction
 {
-    private const string RunResumerAssemblyName = "RunResumer.Core";
+    private const string RunResumerAssemblyName = "RunResumer";
+    private const string LegacyRunResumerAssemblyName = "RunResumer.Core";
     private const string ReplaySessionTypeName = "RunResumer.Replay.ReplaySession";
 
     /// <summary>
@@ -123,7 +124,8 @@ public static class FairPlayRedaction
         foreach (Assembly assembly in search)
         {
             string? name = assembly.GetName().Name;
-            if (!string.Equals(name, RunResumerAssemblyName, StringComparison.Ordinal))
+            if (!string.Equals(name, RunResumerAssemblyName, StringComparison.Ordinal) &&
+                !string.Equals(name, LegacyRunResumerAssemblyName, StringComparison.Ordinal))
             {
                 continue;
             }

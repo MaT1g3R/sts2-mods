@@ -132,11 +132,13 @@ public sealed class FairPlayProjectorAntiCheatTests
         Assert.Equal(new[] { new MapCoordDto(3, 0), new MapCoordDto(3, 2) }, node.Children);
     }
 
-    [Fact]
-    public void DetectsRunResumerReplaySessionViaReflection()
+    [Theory]
+    [InlineData("RunResumer")]
+    [InlineData("RunResumer.Core")]
+    public void DetectsRunResumerReplaySessionViaReflection(string assemblyName)
     {
-        AssemblyBuilder asm = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("RunResumer.Core"), AssemblyBuilderAccess.Run);
-        ModuleBuilder mod = asm.DefineDynamicModule("RunResumer.Core.dll");
+        AssemblyBuilder asm = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName(assemblyName), AssemblyBuilderAccess.Run);
+        ModuleBuilder mod = asm.DefineDynamicModule($"{assemblyName}.dll");
         TypeBuilder type = mod.DefineType("RunResumer.Replay.ReplaySession", TypeAttributes.NotPublic | TypeAttributes.Abstract | TypeAttributes.Sealed);
         PropertyBuilder prop = type.DefineProperty("IsActive", PropertyAttributes.None, typeof(bool), null);
         MethodBuilder getter = type.DefineMethod(

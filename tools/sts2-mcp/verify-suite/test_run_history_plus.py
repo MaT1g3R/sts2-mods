@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import time
 import unittest
+from pathlib import Path
 
 from mcp_client import McpVerifyClient
 
@@ -98,6 +100,15 @@ class RunHistoryPlusVerifyTests(unittest.TestCase):
         self.client.call_tool("dev_ui_interact", {"action": "click", "node_path": rhp_row["path"]})
         settings_panel = self.client.find_node(name_filter="RunHistoryPlusSettingsPanel")
         self.assertIsNotNone(settings_panel, "RunHistoryPlusSettingsPanel did not appear when row selected")
+
+        legacy_settings = Path.home() / ".local" / "share" / "SlayTheSpire2" / "run_history_plus_settings.json"
+        if legacy_settings.is_file():
+            legacy_data = json.loads(legacy_settings.read_text(encoding="utf-8"))
+            steam_root = Path.home() / ".local" / "share" / "SlayTheSpire2" / "steam"
+            migrated = list(steam_root.rglob("mod_data/runhistoryplus-*/data/settings.json"))
+            self.assertTrue(migrated, "Expected settings.json in ModStorage when legacy settings exist")
+            migrated_data = json.loads(migrated[0].read_text(encoding="utf-8"))
+            self.assertEqual(migrated_data.get("chunk_size"), legacy_data.get("chunk_size"))
 
         self.client.ensure_main_menu()
         self.client.assert_invariants_clean(cursor)

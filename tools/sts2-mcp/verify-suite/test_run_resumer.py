@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import time
 import unittest
@@ -10,14 +12,34 @@ from pathlib import Path
 from mcp_client import McpVerifyClient
 
 
+def _sts2_steam_root() -> Path:
+    return Path.home() / ".local" / "share" / "SlayTheSpire2" / "steam"
+
+
 def _find_profile3_run_resumer_archive() -> Path | None:
-    base = Path.home() / ".local" / "share" / "SlayTheSpire2" / "steam"
+    base = _sts2_steam_root()
     if not base.is_dir():
         return None
+    for rrpb in base.rglob("mod_data/runresumer-*/data/profile3/*.rrpb"):
+        if rrpb.is_file():
+            return rrpb
     for rrpb in base.rglob("profile3/**/run_resumer/*.rrpb"):
         if rrpb.is_file():
             return rrpb
     return None
+
+
+def _collect_legacy_profile3_archives() -> dict[str, tuple[str, bool]]:
+    base = _sts2_steam_root()
+    if not base.is_dir():
+        return {}
+    result: dict[str, tuple[str, bool]] = {}
+    for rrpb in base.rglob("profile3/**/run_resumer/*.rrpb"):
+        if rrpb.is_file():
+            history_file = rrpb.parent.parent / "saves" / "history" / f"{rrpb.stem}.run"
+            digest = hashlib.sha256(rrpb.read_bytes()).hexdigest()
+            result[rrpb.name] = (digest, history_file.is_file())
+    return result
 
 
 class RunResumerVerifyTests(unittest.TestCase):
@@ -40,6 +62,8 @@ class RunResumerVerifyTests(unittest.TestCase):
         patches = self.client.call_tool("dev_inspect_harmony_patches", {"owner_filter": "com.vmservice.runresumer"})
         self.assertGreater(patches.get("count", 0), 0, "Expected RunResumer Harmony patches")
 
+        legacy_hashes_before = _collect_legacy_profile3_archives()
+
         # Ensure at least one real Profile 3 run with .rrpb snapshot exists.
         if _find_profile3_run_resumer_archive() is None:
             self.client.ensure_profile3_run_history(seed="RRVERIFY01")
@@ -47,6 +71,33 @@ class RunResumerVerifyTests(unittest.TestCase):
         self.client.ensure_main_menu()
         self.client.call_tool("dev_jump", {"target_type": "submenu", "target_id": "NRunHistory"})
         time.sleep(0.4)
+
+        if legacy_hashes_before:
+            base = _sts2_steam_root()
+            ledger_paths = [
+                p for p in base.rglob("mod_data/runresumer-*/data/profile3/migration.json") if p.is_file()
+            ]
+            self.assertTrue(ledger_paths, "Expected profile3/migration.json in ModStorage")
+            ledger = json.loads(ledger_paths[0].read_text(encoding="utf-8"))
+
+            migrated_by_name = {
+                p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in base.rglob("mod_data/runresumer-*/data/profile3/*.rrpb")
+                if p.is_file()
+            }
+            for name, (digest, has_history) in legacy_hashes_before.items():
+                self.assertIn(name, ledger, f"Legacy archive {name} missing from migration.json ledger")
+                self.assertEqual(
+                    ledger[name].get("sha256"),
+                    digest,
+                    f"Migration ledger SHA-256 mismatch for {name}",
+                )
+                if has_history:
+                    self.assertIn(name, migrated_by_name, f"Non-orphan legacy archive {name} missing from ModStorage")
+                    self.assertEqual(migrated_by_name[name], digest, f"Migrated archive {name} SHA-256 mismatch")
+
+            legacy_hashes_after = _collect_legacy_profile3_archives()
+            self.assertEqual(legacy_hashes_after, legacy_hashes_before, "Legacy archives must remain untouched")
 
         share_controls = self.client.find_node(name_filter="RunResumerShareControls")
         self.assertIsNotNone(share_controls, "RunResumerShareControls missing on NRunHistory")
@@ -59,6 +110,17 @@ class RunResumerVerifyTests(unittest.TestCase):
         self.assertIsNotNone(import_btn)
         self.assertTrue(import_btn.get("is_enabled"), "ImportButton should be enabled")
         self.assertFalse(delete_btn.get("is_enabled"), "DeleteButton should be disabled for non-imported runs")
+
+        for _ in range(10):
+            if export_btn.get("is_enabled"):
+                break
+            self.client.call_tool("dev_ui_interact", {"action": "press_key", "key": "Left"})
+            time.sleep(0.3)
+            export_btn = self.client.find_node(name_filter="ExportButton", root_path=share_controls["path"])
+        self.assertTrue(
+            export_btn.get("is_enabled"),
+            "Expected at least one replayable singleplayer run with RunResumer snapshots",
+        )
 
         # Hover first so NClickableControl.IsFocused is true, then right-click an NMapPointHistoryEntry to launch replay.
         entries = self.client.find_nodes(type_filter="NMapPointHistoryEntry")

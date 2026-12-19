@@ -55,6 +55,7 @@ desktop.ini
 **/steam/content/*.pdb
 **/steam/content/*.json
 **/steam/content/*.pck
+**/steam/uploaded_content.txt
 
 # Local planning docs
 docs/sts2-mcp-plan.md
